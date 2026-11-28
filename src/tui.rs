@@ -1015,7 +1015,19 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
     let running = backend.is_running();
     let remote_tag = if backend.is_remote() { "[DAEMON] " } else { "" };
     let dirty_mark = if state.dirty { "*" } else { "" };
-    let status_text = if running {
+    let tabs_data = [
+        (Tab::SysInfo, state.lang.tab_sysinfo.as_str()),
+        (Tab::Console, state.lang.tab_console.as_str()),
+        (Tab::Users, state.lang.tab_users.as_str()),
+        (Tab::Server, state.lang.tab_settings.as_str()),
+        (Tab::About, state.lang.tab_about.as_str()),
+        (Tab::Help, state.lang.tab_help.as_str()),
+    ];
+    let tabs_total_w: u16 = tabs_data
+        .iter()
+        .map(|(_, title)| Span::raw(*title).width() as u16 + 2)
+        .sum();
+    let mut status_text = if running {
         format!(
             " {remote_tag}● {} | {} {}{} ",
             state.lang.status_running,
@@ -1045,19 +1057,24 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
     let daemon_inner_w = Span::raw(daemon_label).width() as u16;
     let daemon_w = daemon_inner_w + 2;
     let daemon_x = exit_x.saturating_sub(daemon_w + 1);
+    if area.left() + 1 + tabs_total_w + (Span::raw(&status_text).width() as u16) + 1 >= daemon_x {
+        status_text = if running {
+            format!(" {remote_tag}● {}{} ", state.lang.status_running, dirty_mark)
+        } else {
+            format!(" {remote_tag}● {}{} ", state.lang.status_stopped, dirty_mark)
+        };
+    }
+    if area.left() + 1 + tabs_total_w + (Span::raw(&status_text).width() as u16) + 1 >= daemon_x {
+        status_text = if running {
+            format!(" ● {}{} ", state.lang.status_running, dirty_mark)
+        } else {
+            format!(" ● {}{} ", state.lang.status_stopped, dirty_mark)
+        };
+    }
     let status_w = Span::raw(&status_text).width() as u16;
     let status_x = daemon_x.saturating_sub(status_w + 1);
 
     let border_style = Style::default().fg(THEME.border).bg(THEME.bg);
-
-    let tabs_data = [
-        (Tab::SysInfo, state.lang.tab_sysinfo.as_str()),
-        (Tab::Console, state.lang.tab_console.as_str()),
-        (Tab::Users, state.lang.tab_users.as_str()),
-        (Tab::Server, state.lang.tab_settings.as_str()),
-        (Tab::About, state.lang.tab_about.as_str()),
-        (Tab::Help, state.lang.tab_help.as_str()),
-    ];
     let mut tab_rects = Vec::with_capacity(tabs_data.len());
 
     {

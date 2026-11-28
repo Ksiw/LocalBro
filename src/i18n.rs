@@ -191,7 +191,7 @@ impl LangPack {
 
     pub fn ru() -> Self {
         Self {
-            tab_sysinfo: " F1 Системная инфо ".into(),
+            tab_sysinfo: " F1 Инфо ".into(),
             tab_console: " F2 Консоль ".into(),
             tab_users: " F3 Юзеры ".into(),
             tab_settings: " F4 Настройки ".into(),
@@ -406,7 +406,7 @@ impl LangPack {
 
     pub fn en() -> Self {
         Self {
-            tab_sysinfo: " F1 System Info ".into(),
+            tab_sysinfo: " F1 Info ".into(),
             tab_console: " F2 Console ".into(),
             tab_users: " F3 Users ".into(),
             tab_settings: " F4 Settings ".into(),
@@ -792,7 +792,7 @@ impl LangPack {
 
     pub fn es() -> Self {
         Self {
-            tab_sysinfo: " F1 Info Sistema ".into(),
+            tab_sysinfo: " F1 Info ".into(),
             tab_console: " F2 Consola ".into(),
             tab_users: " F3 Usuarios ".into(),
             tab_settings: " F4 Ajustes ".into(),
@@ -888,7 +888,7 @@ impl LangPack {
 
     pub fn de() -> Self {
         Self {
-            tab_sysinfo: " F1 Systeminfo ".into(),
+            tab_sysinfo: " F1 Info ".into(),
             tab_console: " F2 Konsole ".into(),
             tab_users: " F3 Benutzer ".into(),
             tab_settings: " F4 Einstellungen ".into(),
@@ -984,7 +984,7 @@ impl LangPack {
 
     pub fn fr() -> Self {
         Self {
-            tab_sysinfo: " F1 Infos Système ".into(),
+            tab_sysinfo: " F1 Info ".into(),
             tab_console: " F2 Console ".into(),
             tab_users: " F3 Utilisateurs ".into(),
             tab_settings: " F4 Paramètres ".into(),
