@@ -7,6 +7,7 @@ use mqtt5::broker::config::{AuthConfig, BrokerConfig, StorageBackend, TlsConfig,
 use mqtt5::QoS;
 use serde::{Deserialize, Serialize};
 
+/// Network interface binding mode for broker listeners.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub enum BrokerBindMode {
     LocalOnly,
@@ -14,6 +15,7 @@ pub enum BrokerBindMode {
     LocalNetwork,
 }
 
+/// MQTT protocol version used for outbound bridge connections.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub enum BrokerBridgeProto {
     #[default]
@@ -21,6 +23,7 @@ pub enum BrokerBridgeProto {
     Mqtt5,
 }
 
+/// Configured broker user account with Argon2id password hash and read/write ACL flags.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct BrokerUser {
     #[serde(default)]
@@ -70,6 +73,7 @@ impl BrokerUser {
     }
 }
 
+/// Generates a random `mcb_`-prefixed 24-character device key.
 pub fn generate_device_key() -> String {
     use rand::RngExt;
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -219,6 +223,7 @@ pub enum LoadedConfig {
     RawMqtt5(BrokerConfig),
 }
 
+/// Loads either a standalone JSON config or a raw `mqtt5::BrokerConfig`.
 pub fn load_config_file(path: &Path) -> Result<LoadedConfig, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| format!("Не удалось прочитать конфиг {}: {e}", path.display()))?;
@@ -246,6 +251,7 @@ pub fn load_config_file(path: &Path) -> Result<LoadedConfig, String> {
     })
 }
 
+/// Persists a [`StandaloneBrokerConfig`] as pretty-printed JSON.
 pub fn save_standalone_config(path: &Path, settings: &StandaloneBrokerConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -259,6 +265,7 @@ pub fn save_standalone_config(path: &Path, settings: &StandaloneBrokerConfig) ->
         .map_err(|e| format!("Не удалось записать {}: {e}", path.display()))
 }
 
+/// Validates [`StandaloneBrokerConfig`] fields (ports, TLS paths, bridge settings).
 pub fn validate_settings(settings: &StandaloneBrokerConfig) -> Result<(), String> {
     if settings.mqtt_port == 0 {
         return Err("Порт MQTT не может быть 0".to_string());
@@ -294,6 +301,7 @@ pub fn validate_settings(settings: &StandaloneBrokerConfig) -> Result<(), String
     Ok(())
 }
 
+/// Builds a validated `mqtt5::BrokerConfig`, writing runtime `passwords.txt` and `acl.txt`.
 pub fn build_mqtt5_config(
     settings: &StandaloneBrokerConfig,
     runtime_dir: &Path,
@@ -629,4 +637,129 @@ fn default_bridge_forward_topic() -> String {
 }
 fn default_bridge_sub_topic() -> String {
     "#".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("localbro_cfg_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn defaults_and_auto_start_serde_roundtrip() {
+        let def = StandaloneBrokerConfig::default();
+        assert!(def.auto_start);
+        assert_eq!(def.language, "en");
+
+        // Missing auto_start and language in JSON must use defaults (true and "en").
+        let minimal: StandaloneBrokerConfig = serde_json::from_str("{}").expect("deserialize empty");
+        assert!(minimal.auto_start);
+        assert_eq!(minimal.language, "en");
+
+        // Explicit auto_start=false must round-trip.
+        let mut custom = StandaloneBrokerConfig::default();
+        custom.auto_start = false;
+        custom.language = "ru".into();
+        let json = serde_json::to_string(&custom).expect("serialize");
+        let back: StandaloneBrokerConfig = serde_json::from_str(&json).expect("deserialize");
+        assert!(!back.auto_start);
+        assert_eq!(back.language, "ru");
+    }
+
+    #[test]
+    fn broker_user_password_hashing_acl_and_genkey() {
+        let key = generate_device_key();
+        assert!(key.starts_with("mcb_"));
+        assert_eq!(key.len(), 28);
+
+        let mut u = BrokerUser {
+            username: "sensor1".into(),
+            can_read: true,
+            can_write: false,
+            ..Default::default()
+        };
+        assert!(!u.has_password());
+        u.set_password("secret-123").expect("hash password");
+        assert!(u.has_password());
+        assert!(u.password.is_empty());
+        assert!(u.password_hash.starts_with("$argon2"));
+
+        let pw_file = render_password_file(&[u.clone()]).expect("render password file");
+        assert!(pw_file.contains("sensor1:$argon2"));
+
+        let acl = render_acl_file(&[u], false, &BrokerBridgeSettings::default());
+        assert!(acl.contains("user sensor1 topic # permission read"));
+        assert!(!acl.contains("permission readwrite"));
+
+        let mut u2 = BrokerUser {
+            username: "admin".into(),
+            can_read: true,
+            can_write: true,
+            ..Default::default()
+        };
+        u2.set_password("pw").expect("hash");
+        let acl2 = render_acl_file(&[u2], false, &BrokerBridgeSettings::default());
+        assert!(acl2.contains("user admin topic # permission readwrite"));
+    }
+
+    #[test]
+    fn build_mqtt5_config_with_ws_tls_auth_and_bridge() {
+        let dir = temp_dir("full");
+        let cert = dir.join("cert.pem");
+        let key = dir.join("key.pem");
+        let ca = dir.join("ca.pem");
+        std::fs::write(&cert, "dummy-cert").unwrap();
+        std::fs::write(&key, "dummy-key").unwrap();
+        std::fs::write(&ca, "dummy-ca").unwrap();
+
+        let mut user = BrokerUser {
+            username: "dev1".into(),
+            ..Default::default()
+        };
+        user.set_password("pass123").unwrap();
+
+        let mut cfg = StandaloneBrokerConfig::default();
+        cfg.bind_mode = BrokerBindMode::LocalOnly;
+        cfg.require_auth = true;
+        cfg.users.push(user);
+        cfg.websocket_enabled = true;
+        cfg.websocket_port = 8083;
+        cfg.websocket_tls_enabled = true;
+        cfg.websocket_tls_port = 8084;
+        cfg.tls = BrokerTlsSettings {
+            enabled: true,
+            port: 8883,
+            certfile: cert.to_string_lossy().into(),
+            keyfile: key.to_string_lossy().into(),
+            cacertfile: ca.to_string_lossy().into(),
+            verify_peer: true,
+            fail_if_no_peer_cert: true,
+        };
+        cfg.bridge = BrokerBridgeSettings {
+            enabled: true,
+            host: "broker.example.com".into(),
+            port: 1883,
+            proto: BrokerBridgeProto::Mqtt5,
+            client_id: "bridge-1".into(),
+            ..Default::default()
+        };
+
+        let built = build_mqtt5_config(&cfg, &dir).expect("valid full config");
+        assert_eq!(built.bind_addresses[0].port(), 1883);
+        assert!(built.bind_addresses[0].ip().is_loopback());
+        assert!(built.websocket_config.is_some());
+        assert!(built.tls_config.is_some());
+        assert!(built.websocket_tls_config.is_some());
+        assert!(!built.auth_config.allow_anonymous);
+        assert_eq!(built.bridges.len(), 1);
+        assert!(dir.join("passwords.txt").exists());
+        assert!(dir.join("acl.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

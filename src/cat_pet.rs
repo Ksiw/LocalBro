@@ -1033,7 +1033,7 @@ pub(super) fn draw_cat_and_bubble(f: &mut Frame, state: &mut TuiState, bounds: R
     }
 
     if state.cat.support_bubble_until.is_some() {
-        let label = " [ ♥ Поддержать ] ";
+        let label = state.lang.donate_badge.as_str();
         let bw = 18u16;
         let bx = if rect.x + bw < bounds.right() {
             rect.x
@@ -1070,7 +1070,7 @@ pub(super) fn draw_donate_modal(f: &mut Frame, state: &mut TuiState, area: Rect)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(Span::styled(
-            " ♥ Поддержать LocalBro ",
+            state.lang.donate_title.as_str(),
             Style::default().fg(THEME.highlight),
         ))
         .style(Style::default().bg(THEME.bg).fg(THEME.border_active));
@@ -1088,7 +1088,7 @@ pub(super) fn draw_donate_modal(f: &mut Frame, state: &mut TuiState, area: Rect)
         .split(popup);
 
     f.render_widget(
-        Paragraph::new(" Спасибо! Добровольный донат на развитие (USDT TRC20 / TRX):")
+        Paragraph::new(state.lang.donate_prompt.as_str())
             .style(Style::default().fg(THEME.text_light)),
         inner[0],
     );
@@ -1107,8 +1107,8 @@ pub(super) fn draw_donate_modal(f: &mut Frame, state: &mut TuiState, area: Rect)
         ])
         .split(inner[2]);
 
-    crate::tui::draw_tui_button(f, btn_cols[0], "Копировать адрес (c)", true);
-    crate::tui::draw_tui_button(f, btn_cols[2], "Закрыть (Esc)", false);
+    crate::tui::draw_tui_button(f, btn_cols[0], state.lang.donate_copy_btn.as_str(), true);
+    crate::tui::draw_tui_button(f, btn_cols[2], state.lang.donate_close_btn.as_str(), false);
 
     state.add_click_target(btn_cols[0], MouseAction::DonateCopy);
     state.add_click_target(btn_cols[2], MouseAction::DonateClose);
@@ -1116,5 +1116,5 @@ pub(super) fn draw_donate_modal(f: &mut Frame, state: &mut TuiState, area: Rect)
 
 pub(super) fn copy_donate_wallet(state: &mut TuiState) {
     copy_to_terminal_clipboard(DONATE_WALLET_TRC20);
-    state.status_line = format!("Кошелёк скопирован в буфер: {DONATE_WALLET_TRC20}");
+    state.status_line = format!("{}: {DONATE_WALLET_TRC20}", state.lang.donate_copied_prefix);
 }

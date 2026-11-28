@@ -109,7 +109,7 @@ pub(super) fn handle_picker_key(code: KeyCode, state: &mut TuiState) {
         }
         KeyCode::Char(' ') if picker.dir_only => {
             let chosen = picker.current_dir.display().to_string();
-            crate::tui_tabs::apply_path_choice(state, picker.target, chosen);
+            crate::tui::apply_path_choice(state, picker.target, chosen);
             return;
         }
         KeyCode::Enter => {
@@ -119,12 +119,12 @@ pub(super) fn handle_picker_key(code: KeyCode, state: &mut TuiState) {
                     picker.reload();
                 } else {
                     let chosen = entry.path.display().to_string();
-                    crate::tui_tabs::apply_path_choice(state, picker.target, chosen);
+                    crate::tui::apply_path_choice(state, picker.target, chosen);
                     return;
                 }
             } else if picker.dir_only {
                 let chosen = picker.current_dir.display().to_string();
-                crate::tui_tabs::apply_path_choice(state, picker.target, chosen);
+                crate::tui::apply_path_choice(state, picker.target, chosen);
                 return;
             }
         }
@@ -144,7 +144,7 @@ pub(super) fn activate_picker_entry(state: &mut TuiState, idx: usize) {
             state.file_picker = Some(picker);
         } else {
             let chosen = entry.path.display().to_string();
-            crate::tui_tabs::apply_path_choice(state, picker.target, chosen);
+            crate::tui::apply_path_choice(state, picker.target, chosen);
         }
     } else {
         state.file_picker = Some(picker);

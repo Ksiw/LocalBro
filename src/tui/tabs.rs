@@ -1,3 +1,5 @@
+//! Per-tab rendering and key handling (SysInfo, Console, Users, Server, About, Help).
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
@@ -11,7 +13,7 @@ use crate::config::{
 };
 use crate::file_picker::FilePickerState;
 use crate::i18n::LangPack;
-use crate::tui::{
+use super::{
     format_bytes, format_uptime, BrokerBackend, EditTarget, MouseAction, TuiState, THEME,
 };
 
@@ -304,7 +306,7 @@ pub(super) fn activate_server_row(state: &mut TuiState, backend: &mut BrokerBack
     }
 }
 
-pub(super) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: String) {
+pub(crate) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: String) {
     match target {
         EditTarget::StorageDir => {
             state.settings.storage_dir = (!path.trim().is_empty()).then_some(path);
@@ -329,7 +331,7 @@ pub(super) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: 
         EditTarget::ImportUsers => match import_users_from_file(std::path::Path::new(&path), &mut state.settings.users) {
             Ok(count) => {
                 state.dirty = true;
-                state.status_line = format!("Импортировано пользователей: {count}");
+                state.status_line = format!("{}: {count}", state.lang.status_users_imported);
             }
             Err(e) => state.status_line = e,
         },
@@ -338,7 +340,7 @@ pub(super) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: 
                 state.lang = pack;
                 state.settings.language = path;
                 state.dirty = true;
-                state.status_line = "Языковой пакет загружен".to_string();
+                state.status_line = state.lang.status_lang_loaded.clone();
             }
             Err(e) => state.status_line = e,
         },
@@ -564,7 +566,7 @@ pub(super) fn handle_users_key(
                 state.dirty = true;
                 let _ = backend.sync_settings(&state.settings);
                 crate::tui::copy_to_terminal_clipboard(&key);
-                let msg = format!("Ключ для {name} (скопирован в буфер): {key}");
+                let msg = format!("{} [{name}]: {key}", state.lang.status_key_copied);
                 backend.push_log(msg.clone());
                 state.status_line = msg;
             }
@@ -793,15 +795,15 @@ pub(super) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: Rect) {
     }
     details.push(Line::from(""));
     details.push(Line::from(Span::styled(
-        " Импорт ('i'): файл вида user:pass[:rw|r|w|deny] или JSON.",
+        l.users_hint_import.as_str(),
         Style::default().fg(THEME.text_dim),
     )));
     details.push(Line::from(Span::styled(
-        " Существующие юзеры НЕ затираются (обновляются по логину).",
+        l.users_hint_merge.as_str(),
         Style::default().fg(THEME.text_dim),
     )));
     details.push(Line::from(Span::styled(
-        " Буфер: вставка Shift+Insert | выделение в терминале Shift+мышь.",
+        l.users_hint_clipboard.as_str(),
         Style::default().fg(THEME.text_dim),
     )));
 
@@ -881,9 +883,12 @@ pub(super) fn draw_sysinfo_tab(
         info_line(
             &l.sys_uptime,
             &format!(
-                "брокер {} | процесс {} | ОС {}",
+                "{} {} | {} {} | {} {}",
+                l.sys_uptime_broker,
                 format_uptime(m.broker_uptime_secs),
+                l.sys_uptime_process,
                 format_uptime(m.process_uptime_secs),
+                l.sys_uptime_os,
                 format_uptime(m.os_uptime_secs),
             ),
         ),
@@ -1059,7 +1064,8 @@ pub(super) fn draw_sysinfo_tab(
         .border_style(Style::default().fg(THEME.border))
         .style(Style::default().bg(THEME.bg))
         .title(format!(
-            " Трафик: {:.0} msg/s | {:.1} KB/s ",
+            " {}: {:.0} msg/s | {:.1} KB/s ",
+            state.lang.chart_traffic_prefix,
             m.in_per_sec + m.out_per_sec,
             (m.bytes_in_per_sec + m.bytes_out_per_sec) / 1024.0
         ));
@@ -1216,64 +1222,26 @@ pub(super) fn draw_console_tab(f: &mut Frame, state: &TuiState, area: Rect) {
 // ============================================================================
 
 pub(super) fn draw_about_tab(f: &mut Frame, state: &TuiState, area: Rect) {
-    let lines = vec![
+    let mut lines = vec![
         Line::from(""),
         Line::from(Span::styled(
             format!("  LocalBro (localbro) v{} — by MQTT Control RS", env!("CARGO_PKG_VERSION")),
             Style::default().fg(THEME.highlight),
         )),
         Line::from(""),
-        Line::from(Span::styled(
-            "  Автор:    Ksiw (stewhiki@gmail.com)",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "  Лицензия: Freeware с указанием авторства",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "  Сторонние компоненты: см. THIRD_PARTY_NOTICES.txt (MIT / Apache-2.0 / BSD / ISC)",
-            Style::default().fg(THEME.text_dim),
-        )),
-        Line::from(Span::styled(
-            "  Основной проект (ядро распределённой автоматизации): https://t.me/mqtt_control_rs",
-            Style::default().fg(THEME.text_main),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            "  Быстрый standalone MQTT 5.0 / 3.1.1 брокер со встроенным TUI и консолью.",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            "  Возможности:",
-            Style::default().fg(THEME.highlight),
-        )),
-        Line::from(Span::styled(
-            "   • Протоколы: MQTT 3.1.1, MQTT 5.0, QoS 0/1/2, retained persistence",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "   • Транспорты: TCP, WebSocket (/mqtt), TLS (MQTTS), WSS, Bridge",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "   • Безопасность: Argon2id хэши, ACL на топики, генерация ключей mcb_..., импорт/экспорт",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "   • Фоновый режим: localbro --headless (демон) и localbro --attach (подключение TUI по сокету)",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "   • Архитектура: многопоточный асинхронный движок (Tokio) с CLI/pipe-управлением (localbro ctl)",
-            Style::default().fg(THEME.text_light),
-        )),
-        Line::from(Span::styled(
-            "   • Языки: ru, en, zh, es, de, fr + внешние JSON-пакеты (--export-lang / --lang)",
-            Style::default().fg(THEME.text_light),
-        )),
     ];
+    for text in &state.lang.about_lines {
+        let style = if text.trim_start().starts_with("http") || text.contains("https://") {
+            Style::default().fg(THEME.text_main)
+        } else if text.trim().ends_with(':') {
+            Style::default().fg(THEME.highlight)
+        } else if text.contains("THIRD_PARTY_NOTICES") {
+            Style::default().fg(THEME.text_dim)
+        } else {
+            Style::default().fg(THEME.text_light)
+        };
+        lines.push(Line::from(Span::styled(text.as_str(), style)));
+    }
 
     let block = Block::default()
         .borders(Borders::ALL)

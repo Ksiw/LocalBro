@@ -7,7 +7,6 @@ mod i18n;
 mod metrics;
 mod runner;
 mod tui;
-mod tui_tabs;
 
 use std::error::Error;
 use std::io::{BufRead, IsTerminal, Write};

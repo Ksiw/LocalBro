@@ -1,0 +1,20 @@
+{
+  "topic": "$SYS/broker/version",
+  "payload": [
+    48,
+    46,
+    51,
+    51,
+    46,
+    48
+  ],
+  "qos": "AtMostOnce",
+  "retain": true,
+  "stored_at_secs": 1792100658,
+  "message_expiry_interval": null,
+  "user_properties": [],
+  "content_type": null,
+  "response_topic": null,
+  "correlation_data": null,
+  "payload_format_indicator": null
+}
