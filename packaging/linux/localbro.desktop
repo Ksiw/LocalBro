@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=LocalBro
+Comment=Fast standalone MQTT 5.0 / 3.1.1 broker with TUI (by MQTT Control RS)
+Exec=localbro
+Icon=localbro
+Type=Application
+Categories=Network;Utility;Development;
+Terminal=true

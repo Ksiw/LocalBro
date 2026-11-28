@@ -1,0 +1,14 @@
+[Unit]
+Description=LocalBro MQTT 5.0 / 3.1.1 Broker (by MQTT Control RS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RuntimeDirectory=localbro
+ExecStart=/usr/bin/localbro --headless --config /etc/localbro/broker.json --socket /run/localbro/localbro.sock
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
