@@ -214,7 +214,7 @@ pub fn run_daemon_with_control(
     }
 
     let lang = crate::i18n::LangPack::load(&settings.language)
-        .unwrap_or_else(|_| crate::i18n::LangPack::load("ru").expect("builtin ru lang"));
+        .unwrap_or_else(|_| crate::i18n::LangPack::load("en").expect("builtin en lang"));
     let shutdown = Arc::new(tokio::sync::Notify::new());
     let shared = Arc::new(Mutex::new(DaemonSharedState {
         controller,

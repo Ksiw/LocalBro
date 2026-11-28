@@ -143,7 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     if let Some(path) = export_lang_path {
-        let pack = i18n::LangPack::load(lang_override.as_deref().unwrap_or("ru"))?;
+        let pack = i18n::LangPack::load(lang_override.as_deref().unwrap_or("en"))?;
         pack.export(&path)?;
         println!("Языковой пакет сохранён: {}", path.display());
         return Ok(());
@@ -227,7 +227,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 lang_override
                     .as_deref()
                     .or(lang_from_cfg.as_deref())
-                    .unwrap_or("ru"),
+                    .unwrap_or("en"),
             )?;
             return tui::run_tui_remote(live_sock, resolved_path, lang);
         }

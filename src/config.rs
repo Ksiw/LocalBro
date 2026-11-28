@@ -604,7 +604,7 @@ fn acl_username(username: &str) -> String {
 }
 
 fn default_language() -> String {
-    "ru".to_string()
+    "en".to_string()
 }
 fn default_true() -> bool {
     true
