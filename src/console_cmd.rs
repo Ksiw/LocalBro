@@ -197,7 +197,7 @@ pub(super) fn execute_console_command(
             }
             ConsoleAction::Exit => return true,
             ConsoleAction::Shutdown => {
-                if backend.is_remote() {
+                if backend.is_connected() {
                     state.show_kill_daemon_confirm = true;
                     return false;
                 }

@@ -19,12 +19,11 @@ use ratatui::widgets::ListState;
 use ratatui::Terminal;
 
 use crate::cat_pet::CatPet;
-use crate::config::{build_mqtt5_config, save_standalone_config, StandaloneBrokerConfig};
-use crate::daemon_ctl::{send_request_unix, CtlRequest, CtlResponse};
+use crate::config::{save_standalone_config, StandaloneBrokerConfig};
+use crate::daemon_ctl::{find_live_socket, send_request_unix, spawn_daemon_and_wait, CtlRequest, CtlResponse};
 use crate::file_picker::FilePickerState;
 use crate::i18n::LangPack;
-use crate::metrics::{MetricsCollector, TelemetrySnapshot};
-use crate::runner::BrokerController;
+use crate::metrics::TelemetrySnapshot;
 mod input;
 mod render;
 mod tabs;
@@ -125,38 +124,26 @@ pub(super) struct ClickTarget {
     pub action: MouseAction,
 }
 
-pub(super) enum BrokerBackend {
-    Local {
-        controller: BrokerController,
-        collector: MetricsCollector,
-    },
-    Remote {
-        socket_path: PathBuf,
-        running: bool,
-    },
+pub(super) struct BrokerBackend {
+    pub(super) socket_path: PathBuf,
+    pub(super) connected: bool,
+    pub(super) running: bool,
 }
 
 impl BrokerBackend {
-    pub fn is_remote(&self) -> bool {
-        matches!(self, Self::Remote { .. })
+    pub fn is_connected(&self) -> bool {
+        self.connected
     }
 
-    pub fn is_running(&mut self) -> bool {
-        match self {
-            Self::Local { controller, .. } => controller.is_running(),
-            Self::Remote { running, .. } => *running,
-        }
+    pub fn is_running(&self) -> bool {
+        self.connected && self.running
     }
 
-    pub fn push_log(&self, msg: String) {
-        if let Self::Local { controller, .. } = self {
-            controller.push_log(msg);
-        }
-    }
+    pub fn push_log(&self, _msg: String) {}
 
     pub fn sync_settings(&self, settings: &StandaloneBrokerConfig) -> Result<(), String> {
-        if let Self::Remote { socket_path, .. } = self {
-            match send_request_unix(socket_path, &CtlRequest::SetSettings(settings.clone()))? {
+        if self.connected {
+            match send_request_unix(&self.socket_path, &CtlRequest::SetSettings(settings.clone()))? {
                 CtlResponse::Ok(_) => Ok(()),
                 CtlResponse::Err(e) => Err(e),
                 _ => Ok(()),
@@ -258,192 +245,63 @@ impl TuiState {
     }
 
     fn poll_backend(&mut self, backend: &mut BrokerBackend) {
-        match backend {
-            BrokerBackend::Local {
-                controller,
-                collector,
-            } => {
-                let stats = controller.stats();
-                self.metrics = collector.sample(stats.as_deref());
-                let (new_logs, total) = controller.logs_since(self.synced_controller_logs);
-                if total > self.synced_controller_logs {
-                    for line in new_logs {
-                        self.push_console(format!("[broker] {line}"));
+        if !backend.connected {
+            return;
+        }
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::GetState {
+                since_log_seq: self.synced_controller_logs,
+                known_settings_rev: self.remote_settings_rev,
+            },
+        ) {
+            Ok(CtlResponse::State {
+                running: r,
+                settings,
+                settings_rev,
+                telemetry,
+                new_logs,
+                total_logs,
+                last_error,
+            }) => {
+                backend.running = r;
+                if let Some(new_settings) = settings {
+                    if !self.dirty && self.editing.is_none() {
+                        self.settings = new_settings;
+                        self.remote_settings_rev = settings_rev;
                     }
-                    self.synced_controller_logs = total;
                 }
-                if let Some(err) = controller.last_error() {
+                self.metrics = telemetry;
+                for line in new_logs {
+                    self.push_console(format!("[daemon] {line}"));
+                }
+                self.synced_controller_logs = total_logs;
+                if let Some(err) = last_error {
                     self.status_line = err;
                 }
             }
-            BrokerBackend::Remote {
-                socket_path,
-                running,
-            } => {
-                match send_request_unix(
-                    socket_path,
-                    &CtlRequest::GetState {
-                        since_log_seq: self.synced_controller_logs,
-                        known_settings_rev: self.remote_settings_rev,
-                    },
-                ) {
-                    Ok(CtlResponse::State {
-                        running: r,
-                        settings,
-                        settings_rev,
-                        telemetry,
-                        new_logs,
-                        total_logs,
-                        last_error,
-                    }) => {
-                        *running = r;
-                        if let Some(new_settings) = settings {
-                            if !self.dirty && self.editing.is_none() {
-                                self.settings = new_settings;
-                                self.remote_settings_rev = settings_rev;
-                            }
-                        }
-                        self.metrics = telemetry;
-                        for line in new_logs {
-                            self.push_console(format!("[daemon] {line}"));
-                        }
-                        self.synced_controller_logs = total_logs;
-                        if let Some(err) = last_error {
-                            self.status_line = err;
-                        }
-                    }
-                    Ok(CtlResponse::Err(e)) => self.status_line = e,
-                    Err(e) => {
-                        *running = false;
-                        self.status_line = e;
-                    }
-                    _ => {}
-                }
+            Ok(CtlResponse::Err(e)) => self.status_line = e,
+            Err(e) => {
+                backend.connected = false;
+                backend.running = false;
+                self.status_line = e;
             }
+            _ => {}
         }
     }
 
     pub(super) fn start_broker(&mut self, backend: &mut BrokerBackend) {
-        match backend {
-            BrokerBackend::Local { controller, .. } => {
-                match build_mqtt5_config(&self.settings, &self.runtime_dir) {
-                    Ok(cfg) => match controller.start(cfg) {
-                        Ok(()) => {
-                            if !self.settings.auto_start {
-                                self.settings.auto_start = true;
-                                if !self.dirty {
-                                    let _ = save_standalone_config(&self.config_path, &self.settings);
-                                }
-                            }
-                            self.status_line = self.lang.status_started.clone();
-                        }
-                        Err(e) => {
-                            controller.push_log(e.clone());
-                            self.status_line = e;
-                        }
-                    },
-                    Err(e) => {
-                        controller.push_log(format!("{}: {e}", self.lang.status_config_error));
-                        self.status_line = e;
-                    }
-                }
-            }
-            BrokerBackend::Remote { socket_path, .. } => {
-                if self.dirty {
-                    match send_request_unix(socket_path, &CtlRequest::SetSettings(self.settings.clone())) {
-                        Ok(CtlResponse::Err(e)) => {
-                            self.status_line = e;
-                            return;
-                        }
-                        Err(e) => {
-                            self.status_line = e;
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
-                match send_request_unix(socket_path, &CtlRequest::Start) {
-                    Ok(CtlResponse::Ok(_)) => {
-                        self.settings.auto_start = true;
-                        self.status_line = self.lang.status_started.clone();
-                    }
-                    Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    pub(super) fn stop_broker(&mut self, backend: &mut BrokerBackend) {
-        match backend {
-            BrokerBackend::Local { controller, .. } => {
-                controller.stop_nonblocking();
-                if self.settings.auto_start {
-                    self.settings.auto_start = false;
-                    if !self.dirty {
-                        let _ = save_standalone_config(&self.config_path, &self.settings);
-                    }
-                }
-                self.status_line = self.lang.status_stop.clone();
-            }
-            BrokerBackend::Remote { socket_path, .. } => {
-                match send_request_unix(socket_path, &CtlRequest::Stop) {
-                    Ok(CtlResponse::Ok(_)) => {
-                        self.settings.auto_start = false;
-                        self.status_line = self.lang.status_stop.clone();
-                    }
-                    Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    pub(super) fn restart_broker(&mut self, backend: &mut BrokerBackend) {
-        match backend {
-            BrokerBackend::Local { controller, .. } => {
-                controller.stop();
-                self.start_broker(backend);
-            }
-            BrokerBackend::Remote { socket_path, .. } => {
-                if self.dirty {
-                    match send_request_unix(socket_path, &CtlRequest::SetSettings(self.settings.clone())) {
-                        Ok(CtlResponse::Err(e)) => {
-                            self.status_line = e;
-                            return;
-                        }
-                        Err(e) => {
-                            self.status_line = e;
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
-                match send_request_unix(socket_path, &CtlRequest::Restart) {
-                    Ok(CtlResponse::Ok(_)) => self.status_line = self.lang.status_started.clone(),
-                    Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    pub(super) fn start_daemon(&mut self, backend: &mut BrokerBackend) {
-        if let BrokerBackend::Local { controller, .. } = backend {
-            if controller.is_running() {
-                controller.stop();
-            }
+        if !backend.connected {
+            self.settings.auto_start = true;
             if let Err(e) = save_standalone_config(&self.config_path, &self.settings) {
                 self.push_console(e.clone());
                 self.status_line = e;
                 return;
             }
-            match crate::daemon_ctl::spawn_daemon_and_wait(&self.config_path, &self.socket_path) {
+            match spawn_daemon_and_wait(&self.config_path, &self.socket_path) {
                 Ok(live_sock) => {
-                    *backend = BrokerBackend::Remote {
-                        socket_path: live_sock,
-                        running: false,
-                    };
+                    backend.socket_path = live_sock;
+                    backend.connected = true;
                     self.synced_controller_logs = 0;
                     self.remote_settings_rev = 0;
                     self.dirty = false;
@@ -457,121 +315,162 @@ impl TuiState {
                     self.status_line = e;
                 }
             }
+            return;
+        }
+        if self.dirty {
+            match send_request_unix(
+                &backend.socket_path,
+                &CtlRequest::SetSettings(self.settings.clone()),
+            ) {
+                Ok(CtlResponse::Err(e)) => {
+                    self.status_line = e;
+                    return;
+                }
+                Err(e) => {
+                    self.status_line = e;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Start) {
+            Ok(CtlResponse::Ok(_)) => {
+                self.settings.auto_start = true;
+                self.status_line = self.lang.status_started.clone();
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
+        }
+    }
+
+    pub(super) fn stop_broker(&mut self, backend: &mut BrokerBackend) {
+        if !backend.connected {
+            self.status_line = self.lang.status_stop.clone();
+            return;
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Stop) {
+            Ok(CtlResponse::Ok(_)) => {
+                self.settings.auto_start = false;
+                self.status_line = self.lang.status_stop.clone();
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
+        }
+    }
+
+    pub(super) fn restart_broker(&mut self, backend: &mut BrokerBackend) {
+        if !backend.connected {
+            self.start_broker(backend);
+            return;
+        }
+        if self.dirty {
+            match send_request_unix(
+                &backend.socket_path,
+                &CtlRequest::SetSettings(self.settings.clone()),
+            ) {
+                Ok(CtlResponse::Err(e)) => {
+                    self.status_line = e;
+                    return;
+                }
+                Err(e) => {
+                    self.status_line = e;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Restart) {
+            Ok(CtlResponse::Ok(_)) => self.status_line = self.lang.status_started.clone(),
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
         }
     }
 
     pub(super) fn shutdown_daemon(&mut self, backend: &mut BrokerBackend) -> bool {
-        match backend {
-            BrokerBackend::Local { .. } => true,
-            BrokerBackend::Remote { socket_path, .. } => {
-                match send_request_unix(socket_path, &CtlRequest::Shutdown) {
-                    Ok(CtlResponse::Ok(_)) => {
-                        match BrokerController::new() {
-                            Ok(controller) => {
-                                *backend = BrokerBackend::Local {
-                                    controller,
-                                    collector: MetricsCollector::new(),
-                                };
-                                self.synced_controller_logs = 0;
-                                let msg = self.lang.status_daemon_stopped.clone();
-                                self.push_console(msg.clone());
-                                self.status_line = msg;
-                            }
-                            Err(e) => {
-                                self.status_line = e.to_string();
-                                return true;
-                            }
-                        }
-                        false
-                    }
-                    Ok(CtlResponse::Err(e)) | Err(e) => {
-                        self.push_console(e.clone());
-                        self.status_line = e;
-                        false
-                    }
-                    _ => false,
-                }
+        if !backend.connected {
+            return true;
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Shutdown) {
+            Ok(CtlResponse::Ok(_)) => {
+                backend.connected = false;
+                backend.running = false;
+                self.synced_controller_logs = 0;
+                let msg = self.lang.status_daemon_stopped.clone();
+                self.push_console(msg.clone());
+                self.status_line = msg;
+                false
             }
+            Ok(CtlResponse::Err(e)) | Err(e) => {
+                self.push_console(e.clone());
+                self.status_line = e;
+                false
+            }
+            _ => false,
         }
     }
 
     pub(super) fn save_config(&mut self, backend: &BrokerBackend) {
-        match backend {
-            BrokerBackend::Local { controller, .. } => {
-                match save_standalone_config(&self.config_path, &self.settings) {
-                    Ok(()) => {
-                        self.dirty = false;
-                        let msg =
-                            format!("{}: {}", self.lang.status_saved, self.config_path.display());
-                        controller.push_log(msg.clone());
-                        self.status_line = msg;
-                    }
-                    Err(e) => {
-                        controller.push_log(e.clone());
-                        self.status_line = e;
-                    }
+        if !backend.connected {
+            match save_standalone_config(&self.config_path, &self.settings) {
+                Ok(()) => {
+                    self.dirty = false;
+                    let msg = format!("{}: {}", self.lang.status_saved, self.config_path.display());
+                    self.push_console(msg.clone());
+                    self.status_line = msg;
                 }
-            }
-            BrokerBackend::Remote { socket_path, .. } => {
-                if let Err(e) = backend.sync_settings(&self.settings) {
+                Err(e) => {
+                    self.push_console(e.clone());
                     self.status_line = e;
-                    return;
-                }
-                match send_request_unix(socket_path, &CtlRequest::Save) {
-                    Ok(CtlResponse::Ok(msg)) => {
-                        self.dirty = false;
-                        self.status_line = msg;
-                    }
-                    Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
-                    _ => {}
                 }
             }
+            return;
+        }
+        if let Err(e) = backend.sync_settings(&self.settings) {
+            self.status_line = e;
+            return;
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Save) {
+            Ok(CtlResponse::Ok(msg)) => {
+                self.dirty = false;
+                self.status_line = msg;
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
         }
     }
 }
 
-/// Runs the TUI in local mode, managing an in-process broker instance.
-pub fn run_tui_local(
+/// Runs the TUI, attaching to a running daemon or managing it via IPC.
+pub fn run_tui(
     settings: StandaloneBrokerConfig,
     config_path: PathBuf,
     runtime_dir: PathBuf,
     socket_path: PathBuf,
     lang: LangPack,
     autostart: bool,
+    attach_only: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let controller = BrokerController::new()?;
-    let collector = MetricsCollector::new();
-    let mut backend = BrokerBackend::Local {
-        controller,
-        collector,
-    };
-    let mut state = TuiState::new(settings, config_path, runtime_dir, socket_path, lang);
-    if autostart {
-        state.start_broker(&mut backend);
+    let live_sock = find_live_socket(&socket_path);
+    if attach_only && live_sock.is_none() {
+        return Err(format!(
+            "Фоновый демон LocalBro не найден (проверены {} и /run/localbro/localbro.sock)",
+            socket_path.display()
+        )
+        .into());
     }
-    run_tui_loop(&mut state, &mut backend)
-}
-
-/// Runs the TUI in remote mode, attached to a background daemon over IPC.
-pub fn run_tui_remote(
-    socket_path: PathBuf,
-    config_path: PathBuf,
-    lang: LangPack,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let sock_for_state = socket_path.clone();
-    let mut backend = BrokerBackend::Remote {
-        socket_path,
+    let connected = live_sock.is_some();
+    let mut backend = BrokerBackend {
+        socket_path: live_sock.unwrap_or_else(|| socket_path.clone()),
+        connected,
         running: false,
     };
-    let mut state = TuiState::new(
-        StandaloneBrokerConfig::default(),
-        config_path,
-        std::env::temp_dir().join("localbro_runtime"),
-        sock_for_state,
-        lang,
-    );
-    state.poll_backend(&mut backend);
-    state.status_line = state.lang.status_daemon_connected.clone();
+    let mut state = TuiState::new(settings, config_path, runtime_dir, socket_path, lang);
+    if connected {
+        state.poll_backend(&mut backend);
+        state.status_line = state.lang.status_daemon_connected.clone();
+    } else if autostart {
+        state.start_broker(&mut backend);
+    }
     run_tui_loop(&mut state, &mut backend)
 }
 
@@ -600,9 +499,6 @@ fn run_tui_loop(
         DisableBracketedPaste
     )?;
     terminal.show_cursor()?;
-    if let BrokerBackend::Local { controller, .. } = backend {
-        controller.stop();
-    }
     res?;
     Ok(())
 }

@@ -28,9 +28,8 @@ fn print_help() {
 
 Опции:
   --config <PATH>      Путь к JSON-конфигу (по умолчанию ./broker.json)
-  --tui                Запустить TUI (локально или подключиться к работающему демону)
-  --attach             Подключить TUI к уже запущенному фоновому демону
-  --local              Принудительно запустить локальный TUI (не подключаться к демону)
+  --tui                Запустить TUI (подключиться к демону или управлять им)
+  --attach             Подключить TUI только к уже запущенному фоновому демону
   --socket <PATH>      Путь к сокету управления демоном
   --headless           Запустить фоновый демон без TUI (с сокетом управления)
   --managed            Управляемый режим для запуска из mqtt_control_rs
@@ -60,7 +59,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut init_mode = false;
     let mut check_mode = false;
     let mut attach_mode = false;
-    let mut local_mode = false;
     let mut socket_path: Option<PathBuf> = None;
     let mut lang_override: Option<String> = None;
     let mut export_lang_path: Option<PathBuf> = None;
@@ -99,10 +97,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--attach" => {
                 mode = Mode::Tui;
                 attach_mode = true;
-            }
-            "--local" => {
-                mode = Mode::Tui;
-                local_mode = true;
             }
             "--socket" => {
                 let p = args.next().ok_or("После --socket нужно указать путь")?;
@@ -208,45 +202,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         return run_daemon_with_control(settings, resolved_path, runtime_dir, socket_path);
     }
 
-    let lang_from_cfg = if resolved_path.exists() {
-        match load_config_file(&resolved_path)? {
-            LoadedConfig::Standalone { settings, .. } => Some(settings.language),
-            LoadedConfig::RawMqtt5(cfg) if !attach_mode && !local_mode => {
-                return run_headless(cfg, false);
-            }
-            LoadedConfig::RawMqtt5(_) => None,
-        }
-    } else {
-        None
-    };
-
-    if !local_mode {
-        if let Some(live_sock) = find_live_socket(&socket_path) {
-            let lang = i18n::LangPack::load(
-                lang_override
-                    .as_deref()
-                    .or(lang_from_cfg.as_deref())
-                    .unwrap_or("en"),
-            )?;
-            return tui::run_tui_remote(live_sock, resolved_path, lang);
-        }
-    }
-    if attach_mode {
-        return Err(format!(
-            "Фоновый демон LocalBro не найден (проверены {} и /run/localbro/localbro.sock)",
-            socket_path.display()
-        )
-        .into());
-    }
-
     let (settings, save_path) = if resolved_path.exists() {
         match load_config_file(&resolved_path)? {
             LoadedConfig::Standalone { settings, path } => {
                 (settings, path.unwrap_or(resolved_path))
             }
-            LoadedConfig::RawMqtt5(cfg) => {
+            LoadedConfig::RawMqtt5(cfg) if !attach_mode => {
                 return run_headless(cfg, false);
             }
+            LoadedConfig::RawMqtt5(_) => (StandaloneBrokerConfig::default(), resolved_path),
         }
     } else {
         (StandaloneBrokerConfig::default(), resolved_path)
@@ -254,7 +218,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let lang = i18n::LangPack::load(lang_override.as_deref().unwrap_or(&settings.language))?;
     let autostart = settings.auto_start;
-    tui::run_tui_local(settings, save_path, runtime_dir, socket_path, lang, autostart)
+    tui::run_tui(
+        settings,
+        save_path,
+        runtime_dir,
+        socket_path,
+        lang,
+        autostart,
+        attach_mode,
+    )
 }
 
 fn run_ctl(

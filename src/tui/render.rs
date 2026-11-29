@@ -66,7 +66,7 @@ pub(super) fn draw_ui(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerB
 
 fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend, area: Rect) {
     let running = backend.is_running();
-    let remote_tag = if backend.is_remote() { "[DAEMON] " } else { "" };
+    let remote_tag = if backend.is_connected() { "[DAEMON] " } else { "" };
     let dirty_mark = if state.dirty { "*" } else { "" };
     let tabs_data = [
         (Tab::SysInfo, state.lang.tab_sysinfo.as_str()),
@@ -102,7 +102,7 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
     let exit_inner_w = Span::raw(&exit_label).width() as u16;
     let exit_w = exit_inner_w + 2;
     let exit_x = area.right().saturating_sub(exit_w + 1);
-    let daemon_label = if backend.is_remote() {
+    let daemon_label = if backend.is_connected() {
         state.lang.btn_kill_daemon.as_str()
     } else {
         state.lang.btn_start_daemon.as_str()
@@ -186,7 +186,7 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
         };
         buf.set_string(status_x, area.y + 1, &status_text, status_style);
         {
-            let (d_label, d_fg) = if backend.is_remote() {
+            let (d_label, d_fg) = if backend.is_connected() {
                 (state.lang.btn_kill_daemon.as_str(), THEME.red)
             } else {
                 (state.lang.btn_start_daemon.as_str(), THEME.highlight)
@@ -229,7 +229,7 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
     }
     state.add_click_target(
         Rect::new(daemon_x, area.y, daemon_w, 3),
-        if backend.is_remote() {
+        if backend.is_connected() {
             MouseAction::OpenKillDaemonConfirm
         } else {
             MouseAction::StartDaemon
@@ -399,7 +399,7 @@ fn draw_kill_daemon_confirm_modal(
 }
 
 fn draw_quit_confirm_modal(f: &mut Frame, state: &mut TuiState, backend: &BrokerBackend, area: Rect) {
-    if !backend.is_remote() {
+    if !backend.is_connected() {
         let title = state.lang.quit_confirm_title.clone();
         let prompt = state.lang.quit_confirm_prompt.clone();
         let yes = state.lang.quit_confirm_yes.clone();

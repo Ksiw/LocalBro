@@ -101,7 +101,7 @@ pub(super) fn handle_mouse(mouse: MouseEvent, state: &mut TuiState, backend: &mu
                     MouseAction::DonateCopy => copy_donate_wallet(state),
                     MouseAction::DonateClose => state.show_donate_modal = false,
                     MouseAction::QuitApp => state.should_quit = true,
-                    MouseAction::StartDaemon => state.start_daemon(backend),
+                    MouseAction::StartDaemon => state.start_broker(backend),
                     MouseAction::OpenKillDaemonConfirm => state.show_kill_daemon_confirm = true,
                     MouseAction::QuitConfirmYes => state.should_quit = true,
                     MouseAction::QuitConfirmKillDaemon => {
@@ -190,7 +190,7 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
                 return true;
             }
             KeyCode::Char('k') | KeyCode::Char('K') | KeyCode::Char('л') | KeyCode::Char('Л')
-                if backend.is_remote() =>
+                if backend.is_connected() =>
             {
                 state.show_quit_confirm = false;
                 state.show_kill_daemon_confirm = true;
@@ -274,10 +274,10 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
     match key.code {
         KeyCode::Char('q') | KeyCode::Esc => return true,
         KeyCode::Char('K') | KeyCode::Char('Л') => {
-            if backend.is_remote() {
+            if backend.is_connected() {
                 state.show_kill_daemon_confirm = true;
             } else {
-                state.start_daemon(backend);
+                state.start_broker(backend);
             }
         }
         KeyCode::Char('s') => state.save_config(backend),
