@@ -51,7 +51,7 @@ On Windows, the control listener uses `127.0.0.1:19883`. The daemon and CLI must
 
 ### Download & Install
 
-Prebuilt packages are published on **[GitHub Releases](../../releases/latest)** and on **[mqtt-control-rs.ru/en/localbro](https://mqtt-control-rs.ru/en/localbro)**.
+Download the latest Linux packages and Windows installer from **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** or **[mqtt-control-rs.ru/en/localbro](https://mqtt-control-rs.ru/en/localbro)**.
 
 #### Linux
 
@@ -96,10 +96,6 @@ localbro ctl shutdown
 | `Shift+K` / `[ Start daemon ]` / `[ Kill daemon ]` | Start or stop background daemon (kill asks confirmation) |
 | `q` / `Esc` / `[ Exit ]` | Close TUI (daemon keeps running in background) |
 
-### Release process
-
-The [release workflow](.github/workflows/release.yml) builds all five packages on a manual run and publishes them on a push of a matching `vMAJOR.MINOR.PATCH` tag. The GitHub Release includes `SHA256SUMS` and a `release.json` manifest. The website can use `https://github.com/Ksiw/LocalBro_sources/releases/latest/download/release.json` as its `LOCALBRO_MANIFEST_URL`. Keep the existing platform keys (`localbro-windows`, `localbro-debian`, `localbro-armbian`, `localbro-fedora`, and `localbro-arch`) so the website retains its existing per-platform counters. The website counts requests through its download endpoint and redirects those requests to the release files.
-
 ### Building from Source & Tests
 
 ```bash
@@ -130,7 +126,7 @@ cargo test --locked
 
 ### Скачать и установить
 
-Готовые пакеты публикуются в **[GitHub Releases](../../releases/latest)** и на сайте **[mqtt-control-rs.ru/ru/localbro](https://mqtt-control-rs.ru/ru/localbro)**.
+Свежие пакеты для Linux и установщик для Windows доступны в разделе **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** и на сайте **[mqtt-control-rs.ru/ru/localbro](https://mqtt-control-rs.ru/ru/localbro)**.
 
 #### Linux
 
