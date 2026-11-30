@@ -4,16 +4,26 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to build and publish (e.g. v0.7.14). Leave empty to build only.
+        type: string
+        required: false
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || '' }}
 
 jobs:
   packages:
     # Ubuntu 24.04 ships Python 3.12 and the packaging and cross tools used here.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG != '' && format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
@@ -26,7 +36,7 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           TAG="v$VERSION"
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$TAG" ]]; then
             echo "Release tag must match Cargo.toml ($TAG)" >&2
             exit 1
           fi
@@ -99,7 +109,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Config validation failed" }
 
   publish:
-    if: github.event_name == 'push'
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: [packages, windows-installer]
     runs-on: ubuntu-24.04
     permissions:
@@ -113,7 +123,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
           gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --latest
