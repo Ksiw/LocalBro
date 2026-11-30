@@ -1,7 +1,7 @@
 use std::io::{self, BufRead};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
@@ -39,31 +39,17 @@ pub(super) fn read_request(
     }
 }
 
-struct Slot(Arc<AtomicUsize>);
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
 pub(super) fn serve_connections<S: Send + 'static>(
     incoming: impl Iterator<Item = io::Result<S>>,
     handle: impl Fn(S) + Send + Sync + 'static,
 ) {
-    let active = Arc::new(AtomicUsize::new(0));
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let handle = Arc::new(handle);
     for stream in incoming {
         let Ok(stream) = stream else { continue };
-        if active
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < MAX_CONNECTIONS).then_some(n + 1)
-            })
-            .is_err()
-        {
+        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
             continue;
-        }
-        let slot = Slot(Arc::clone(&active));
+        };
         let handle = Arc::clone(&handle);
         let _ = std::thread::Builder::new()
             .name("localbro-control-client".into())
