@@ -125,7 +125,7 @@ fn bind_control(addr: SocketAddr) -> io::Result<TcpListener> {
 pub fn send_request_unix(path: &Path, req: &CtlRequest) -> Result<CtlResponse, String> {
     let token = read_token(path).map_err(|e| {
         format!(
-            "Не удалось прочитать токен управления {}: {e}",
+            "Failed to read the control token {}: {e}",
             path.display()
         )
     })?;
@@ -134,7 +134,7 @@ pub fn send_request_unix(path: &Path, req: &CtlRequest) -> Result<CtlResponse, S
 
 fn send_request(addr: SocketAddr, token: &str, req: &CtlRequest) -> Result<CtlResponse, String> {
     let mut stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT)
-        .map_err(|e| format!("Не удалось подключиться к демону ({addr}): {e}"))?;
+        .map_err(|e| format!("Failed to connect to the daemon ({addr}): {e}"))?;
     stream
         .set_read_timeout(Some(IO_TIMEOUT))
         .map_err(|e| e.to_string())?;
@@ -144,12 +144,12 @@ fn send_request(addr: SocketAddr, token: &str, req: &CtlRequest) -> Result<CtlRe
     let payload = serde_json::to_string(&(token, req)).map_err(|e| e.to_string())?;
     stream
         .write_all(format!("{payload}\n").as_bytes())
-        .map_err(|e| format!("Ошибка записи в канал управления: {e}"))?;
+        .map_err(|e| format!("Failed to write to the control channel: {e}"))?;
     let mut line = String::new();
     BufReader::new(stream)
         .read_line(&mut line)
-        .map_err(|e| format!("Ошибка чтения ответа демона: {e}"))?;
-    serde_json::from_str(line.trim()).map_err(|e| format!("Ошибка разбора ответа демона: {e}"))
+        .map_err(|e| format!("Failed to read the daemon response: {e}"))?;
+    serde_json::from_str(line.trim()).map_err(|e| format!("Failed to parse the daemon response: {e}"))
 }
 
 #[cfg(test)]
@@ -181,11 +181,11 @@ pub fn spawn_unix_control_server(
     shared: Arc<Mutex<DaemonSharedState>>,
 ) -> Result<JoinHandle<()>, String> {
     let listener = bind_control(CONTROL_ADDR)
-        .map_err(|e| format!("Не удалось открыть локальный порт {CONTROL_ADDR}: {e}"))?;
+        .map_err(|e| format!("Failed to open local port {CONTROL_ADDR}: {e}"))?;
     let token = generate_device_key();
     publish_token(&token_path, &token).map_err(|e| {
         format!(
-            "Не удалось сохранить токен управления {}: {e}",
+            "Failed to save the control token {}: {e}",
             token_path.display()
         )
     })?;

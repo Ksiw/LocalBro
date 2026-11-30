@@ -133,36 +133,52 @@ pub(crate) fn execute_daemon_command(
     if let Some(action) = outcome.action {
         match action {
             ConsoleAction::Start => match shared.start_broker() {
-                Ok(()) => outcome.lines.push("OK: started".to_string()),
+                Ok(()) => outcome
+                    .lines
+                    .push(format!("OK: {}", shared.lang.status_started)),
                 Err(e) => {
                     outcome.ok = false;
-                    outcome.lines.push(format!("Ошибка: {e}"));
+                    outcome
+                        .lines
+                        .push(format!("{}: {e}", shared.lang.console_text.error));
                 }
             },
             ConsoleAction::Stop => {
                 shared.stop_broker();
-                outcome.lines.push("OK: stopping".to_string());
+                outcome
+                    .lines
+                    .push(format!("OK: {}", shared.lang.console_text.stopping));
             }
             ConsoleAction::Restart => match shared.restart_broker() {
-                Ok(()) => outcome.lines.push("OK: restarted".to_string()),
+                Ok(()) => outcome
+                    .lines
+                    .push(format!("OK: {}", shared.lang.console_text.restarted)),
                 Err(e) => {
                     outcome.ok = false;
-                    outcome.lines.push(format!("Ошибка: {e}"));
+                    outcome
+                        .lines
+                        .push(format!("{}: {e}", shared.lang.console_text.error));
                 }
             },
             ConsoleAction::Save => match shared.save_config() {
-                Ok(()) => outcome
-                    .lines
-                    .push(format!("OK: saved {}", shared.config_path.display())),
+                Ok(()) => outcome.lines.push(format!(
+                    "OK: {} {}",
+                    shared.lang.status_saved,
+                    shared.config_path.display()
+                )),
                 Err(e) => {
                     outcome.ok = false;
-                    outcome.lines.push(format!("Ошибка: {e}"));
+                    outcome
+                        .lines
+                        .push(format!("{}: {e}", shared.lang.console_text.error));
                 }
             },
             ConsoleAction::SyncSettings => {}
             ConsoleAction::Exit | ConsoleAction::Shutdown => {
                 shared.shutdown.notify_one();
-                outcome.lines.push("OK: shutting down".to_string());
+                outcome
+                    .lines
+                    .push(format!("OK: {}", shared.lang.console_text.shutting_down));
             }
         }
     }
@@ -271,8 +287,13 @@ pub(super) fn exec_core(
         "lang" => {
             let Some(spec) = parts.get(1).copied() else {
                 return ConsoleOutcome::info(vec![format!(
-                    "language = {} (встроенные: {})",
-                    settings.language,
+                    "language = {} ({}: {})",
+                    if settings.language.trim().is_empty() {
+                        "en"
+                    } else {
+                        &settings.language
+                    },
+                    lang.console_text.builtin_languages,
                     LangPack::supported_codes().join(", ")
                 )]);
             };
@@ -285,8 +306,8 @@ pub(super) fn exec_core(
                 Err(e) => ConsoleOutcome::err(e),
             }
         }
-        "get" => cmd_get(&parts[1..], settings),
-        "set" => cmd_set(&parts[1..], settings),
+        "get" => cmd_get(&parts[1..], settings, lang),
+        "set" => cmd_set(&parts[1..], settings, lang),
         "users" => cmd_user(&["list"], settings, lang, user_idx, allow_clipboard),
         "user" => cmd_user(&parts[1..], settings, lang, user_idx, allow_clipboard),
         other => ConsoleOutcome::err(format!("{other}: {}", lang.console_unknown_cmd)),

@@ -92,7 +92,7 @@ Section "${DISPLAY_NAME}" SecMain
   CreateShortcut "\$DESKTOP\\${DISPLAY_NAME}.lnk" "\$INSTDIR\\${BIN_NAME}.exe" '--tui' "\$INSTDIR\\${APP_ID}.ico" 0
 SectionEnd
 
-Section /o "Автозапуск демона в фоне" SecAutostart
+Section /o "Start the daemon in the background at sign-in" SecAutostart
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${DISPLAY_NAME}" '"\$INSTDIR\\${BIN_NAME}.exe" --headless'
 SectionEnd
 

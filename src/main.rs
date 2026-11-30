@@ -29,32 +29,32 @@ fn default_config_path() -> PathBuf {
 
 fn print_help() {
     println!(
-        "LocalBro (localbro) v{} — быстрый standalone MQTT 5.0 / 3.1.1 брокер с TUI (by MQTT Control RS)
+        "LocalBro (localbro) v{} — a fast standalone MQTT 5.0 / 3.1.1 broker with a TUI (by MQTT Control RS)
 
-Использование:
-  localbro [ОПЦИИ] [CONFIG_PATH]
-  localbro ctl [--socket <PATH>] [--json] <КОМАНДА... | ->
+Usage:
+  localbro [OPTIONS] [CONFIG_PATH]
+  localbro ctl [--socket <PATH>] [--json] <COMMAND... | ->
 
-Опции:
-  --config <PATH>      Путь к JSON-конфигу (по умолчанию ./broker.json на Unix)
-  --tui                Запустить TUI (подключиться к демону или управлять им)
-  --attach             Подключить TUI только к уже запущенному фоновому демону
-  --socket <PATH>      Путь к сокету управления демоном
-  --headless           Запустить фоновый демон без TUI (с сокетом управления)
-  --managed            Управляемый режим для запуска из mqtt_control_rs
-  ctl <CMD... | ->     Выполнить консольную команду в работающем демоне (- = читать из stdin)
-  --json               Вывод ответа ctl в формате JSON
-  --init [PATH]        Создать стартовый конфиг и выйти
-  --check [PATH]       Проверить конфиг и выйти
-  --lang <CODE|FILE>   Язык (ru, en, zh, es, de, fr) или путь к JSON-файлу
-  --export-lang <PATH> Выгрузить шаблон языкового пакета в JSON и выйти
-  -h, --help           Показать справку
-  -V, --version     Показать версию
+Options:
+  --config <PATH>      Path to the JSON config (default: ./broker.json on Unix)
+  --tui                Run the TUI (connect to or manage the daemon)
+  --attach             Attach the TUI to a running daemon
+  --socket <PATH>      Path to the daemon control socket
+  --headless           Run the daemon without the TUI (with a control socket)
+  --managed            Managed mode for launching from mqtt_control_rs
+  ctl <CMD... | ->     Run a command in the daemon (- reads stdin)
+  --json               Print ctl responses as JSON
+  --init [PATH]        Create a default config and exit
+  --check [PATH]       Check the config and exit
+  --lang <CODE|FILE>   TUI/daemon language (en, ru, zh, es, de, fr) or JSON file
+  --export-lang <PATH> Export a language pack to JSON and exit
+  -h, --help           Show help
+  -V, --version     Show version
 
-Лимит подписок на клиента:
+Subscriptions per client:
   localbro ctl get max_subscriptions_per_client
   localbro ctl set max_subscriptions_per_client 512
-  0 отключает лимит. Выполните ctl save для сохранения и ctl restart для применения.",
+  0 means unlimited. Use ctl save to store the limit and ctl restart to apply it.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -84,7 +84,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if ctl_mode {
             match arg.as_str() {
                 "--socket" => {
-                    let p = args.next().ok_or("После --socket нужно указать путь")?;
+                    let p = args.next().ok_or("--socket requires a path")?;
                     socket_path = Some(PathBuf::from(p));
                 }
                 "--json" => ctl_json = true,
@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "ctl" | "--ctl" => ctl_mode = true,
             "--json" => ctl_json = true,
             "--config" | "-c" => {
-                let p = args.next().ok_or("После --config нужно указать путь")?;
+                let p = args.next().ok_or("--config requires a path")?;
                 config_path = Some(PathBuf::from(p));
             }
             "--tui" => mode = Mode::Tui,
@@ -113,17 +113,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 attach_mode = true;
             }
             "--socket" => {
-                let p = args.next().ok_or("После --socket нужно указать путь")?;
+                let p = args.next().ok_or("--socket requires a path")?;
                 socket_path = Some(PathBuf::from(p));
             }
             "--headless" => mode = Mode::Headless,
             "--managed" => mode = Mode::Managed,
             "--lang" => {
-                let l = args.next().ok_or("После --lang нужно указать ru|en|PATH")?;
+                let l = args.next().ok_or("--lang requires a language code or JSON path")?;
                 lang_override = Some(l);
             }
             "--export-lang" => {
-                let p = args.next().ok_or("После --export-lang нужно указать путь")?;
+                let p = args.next().ok_or("--export-lang requires a path")?;
                 export_lang_path = Some(PathBuf::from(p));
             }
             "--init" => {
@@ -149,14 +149,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             other if !other.starts_with('-') && config_path.is_none() => {
                 config_path = Some(PathBuf::from(other));
             }
-            other => return Err(format!("Неизвестный аргумент: {other}").into()),
+            other => return Err(format!("Unknown argument: {other}").into()),
         }
     }
 
     if let Some(path) = export_lang_path {
         let pack = i18n::LangPack::load(lang_override.as_deref().unwrap_or("en"))?;
         pack.export(&path)?;
-        println!("Языковой пакет сохранён: {}", path.display());
+        println!("Language pack saved: {}", path.display());
         return Ok(());
     }
 
@@ -164,7 +164,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let target = config_path.unwrap_or_else(default_config_path);
         let default_cfg = StandaloneBrokerConfig::default();
         save_standalone_config(&target, &default_cfg)?;
-        println!("Создан конфиг брокера: {}", target.display());
+        println!("Broker config created: {}", target.display());
         return Ok(());
     }
 
@@ -190,7 +190,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 config::check_tls_config(&cfg)?;
             }
         }
-        println!("Конфиг валиден: {}", resolved_path.display());
+        println!("Config is valid: {}", resolved_path.display());
         return Ok(());
     }
 
@@ -214,7 +214,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             return run_headless(mqtt5_cfg, true);
         }
-        let settings = if resolved_path.exists() {
+        let mut settings = if resolved_path.exists() {
             match load_config_file(&resolved_path)? {
                 LoadedConfig::Standalone { settings, .. } => *settings,
                 LoadedConfig::RawMqtt5(cfg) => return run_headless(*cfg, false),
@@ -222,10 +222,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             StandaloneBrokerConfig::default()
         };
+        if let Some(language) = lang_override {
+            i18n::LangPack::load(&language)?;
+            settings.language = language;
+        }
         return run_daemon_with_control(settings, resolved_path, runtime_dir, socket_path);
     }
 
-    let (settings, save_path) = if resolved_path.exists() {
+    let (mut settings, save_path) = if resolved_path.exists() {
         match load_config_file(&resolved_path)? {
             LoadedConfig::Standalone { settings, path } => {
                 (*settings, path.unwrap_or(resolved_path))
@@ -239,7 +243,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         (StandaloneBrokerConfig::default(), resolved_path)
     };
 
-    let lang = i18n::LangPack::load(lang_override.as_deref().unwrap_or(&settings.language))?;
+    if let Some(language) = lang_override {
+        settings.language = language;
+    }
+    let lang = i18n::LangPack::load(&settings.language)?;
     let autostart = settings.auto_start;
     tui::run_tui(
         settings,
@@ -259,7 +266,7 @@ fn run_ctl(
 ) -> Result<(), Box<dyn Error>> {
     let sock = find_live_socket(preferred_sock).ok_or_else(|| {
         format!(
-            "Фоновый демон LocalBro не найден (проверены {} и /run/localbro/localbro.sock)",
+            "LocalBro daemon not found (checked {} and /run/localbro/localbro.sock)",
             preferred_sock.display()
         )
     })?;
@@ -281,7 +288,7 @@ fn run_ctl(
                 Ok(ok)
             }
             CtlResponse::Err(e) => Err(e.into()),
-            _ => Err("Неожиданный ответ демона".into()),
+            _ => Err("Unexpected response from the daemon".into()),
         }
     };
 
@@ -304,7 +311,7 @@ fn run_ctl(
     let cmd = ctl_args.join(" ");
     let ok = send_one(&cmd)?;
     if !ok {
-        return Err("Команда завершилась с ошибкой".into());
+        return Err("Command failed".into());
     }
     Ok(())
 }

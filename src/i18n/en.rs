@@ -112,6 +112,7 @@ impl LangPack {
             console_prompt_title: " Console ".into(),
             console_output_title: " Console Output ".into(),
             console_ready: "LocalBro console ready. Type 'help' for commands.".into(),
+            console_text: super::ConsoleText::builtin("en"),
             console_unknown_cmd: "Unknown command. Type 'help'.".into(),
             console_help_lines: vec![
                 "--- Console Command Reference ---".into(),

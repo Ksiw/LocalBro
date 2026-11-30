@@ -101,6 +101,7 @@ impl LangPack {
             console_prompt_title: " 控制台 ".into(),
             console_output_title: " 控制台输出 ".into(),
             console_ready: "LocalBro 控制台就绪。输入 'help' 查看命令。".into(),
+            console_text: super::ConsoleText::builtin("zh"),
             console_unknown_cmd: "未知命令，请输入 'help'。".into(),
             console_help_lines: vec![
                 "--- 控制台命令帮助 ---".into(),

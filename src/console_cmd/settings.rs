@@ -2,12 +2,22 @@
 
 use crate::config::{BrokerBindMode, BrokerBridgeProto, StandaloneBrokerConfig};
 
+use crate::i18n::{message, LangPack};
+
 use super::autocomplete::SETTING_KEYS;
 use super::exec::ConsoleOutcome;
 
-pub(super) fn cmd_get(args: &[&str], s: &StandaloneBrokerConfig) -> ConsoleOutcome {
+pub(super) fn cmd_get(
+    args: &[&str],
+    s: &StandaloneBrokerConfig,
+    lang: &LangPack,
+) -> ConsoleOutcome {
     let Some(&key) = args.first() else {
-        return ConsoleOutcome::info(vec![format!("Ключи: {}", SETTING_KEYS.join(", "))]);
+        return ConsoleOutcome::info(vec![format!(
+            "{}: {}",
+            lang.console_text.keys,
+            SETTING_KEYS.join(", ")
+        )]);
     };
     let val = match key {
         "bind" => format!("{:?}", s.bind_mode),
@@ -19,7 +29,10 @@ pub(super) fn cmd_get(args: &[&str], s: &StandaloneBrokerConfig) -> ConsoleOutco
         "auth" | "require_auth" => s.require_auth.to_string(),
         "max_subscriptions_per_client" => s.max_subscriptions_per_client.to_string(),
         "persist" | "persist_retained" => s.persist_retained.to_string(),
-        "storage_dir" => s.storage_dir.clone().unwrap_or_else(|| "<temp>".to_string()),
+        "storage_dir" => s
+            .storage_dir
+            .clone()
+            .unwrap_or_else(|| "<temp>".to_string()),
         "tls" => s.tls.enabled.to_string(),
         "tls_port" => s.tls.port.to_string(),
         "tls_cert" => s.tls.certfile.clone(),
@@ -39,15 +52,19 @@ pub(super) fn cmd_get(args: &[&str], s: &StandaloneBrokerConfig) -> ConsoleOutco
         "bridge_sub" => s.bridge.subscription_topic.clone(),
         "lang" => s.language.clone(),
         _ => {
-            return ConsoleOutcome::err(format!("Неизвестный ключ '{key}'. Введите 'get'."));
+            return ConsoleOutcome::err(message(&lang.console_text.unknown_key, key));
         }
     };
     ConsoleOutcome::info(vec![format!("{key} = {val}")])
 }
 
-pub(super) fn cmd_set(args: &[&str], s: &mut StandaloneBrokerConfig) -> ConsoleOutcome {
+pub(super) fn cmd_set(
+    args: &[&str],
+    s: &mut StandaloneBrokerConfig,
+    lang: &LangPack,
+) -> ConsoleOutcome {
     if args.len() < 2 {
-        return ConsoleOutcome::err("Использование: set <key> <value>");
+        return ConsoleOutcome::err(format!("{}: set <key> <value>", lang.console_text.usage));
     }
     let key = args[0];
     let val = args[1..].join(" ");
@@ -61,7 +78,7 @@ pub(super) fn cmd_set(args: &[&str], s: &mut StandaloneBrokerConfig) -> ConsoleO
                 s.bind_mode = BrokerBindMode::LocalNetwork;
                 None
             }
-            _ => Some("Ожидается local | network"),
+            _ => Some("local | network"),
         },
         "port" | "mqtt_port" => parse_u16_into(&val, &mut s.mqtt_port),
         "ws" | "websocket" => parse_bool_into(&val, &mut s.websocket_enabled),
@@ -74,7 +91,7 @@ pub(super) fn cmd_set(args: &[&str], s: &mut StandaloneBrokerConfig) -> ConsoleO
                 s.max_subscriptions_per_client = limit;
                 None
             }
-            Err(_) => Some("Ожидается целое число от 0 (0 — без лимита)"),
+            Err(_) => return ConsoleOutcome::err(lang.err_bad_subscription_limit.clone()),
         },
         "persist" | "persist_retained" => parse_bool_into(&val, &mut s.persist_retained),
         "storage_dir" => {
@@ -117,7 +134,7 @@ pub(super) fn cmd_set(args: &[&str], s: &mut StandaloneBrokerConfig) -> ConsoleO
                 s.bridge.proto = BrokerBridgeProto::Mqtt5;
                 None
             }
-            _ => Some("Ожидается 311 | 5"),
+            _ => Some("311 | 5"),
         },
         "bridge_client_id" => {
             s.bridge.client_id = val.clone();
@@ -139,14 +156,15 @@ pub(super) fn cmd_set(args: &[&str], s: &mut StandaloneBrokerConfig) -> ConsoleO
             s.bridge.subscription_topic = val.clone();
             None
         }
-        _ => Some("Неизвестный ключ (введите 'get' для списка)"),
+        _ => return ConsoleOutcome::err(message(&lang.console_text.unknown_key, key)),
     };
 
     if let Some(msg) = err {
-        ConsoleOutcome::err(format!("Ошибка: {msg}"))
+        ConsoleOutcome::err(message(&lang.console_text.expected, msg))
     } else {
         let mut out = ConsoleOutcome::info(vec![format!(
-            "OK: {key} = {val} (для применения: restart / save)"
+            "OK: {key} = {val} ({})",
+            lang.console_text.apply_setting
         )]);
         out.dirty = true;
         out
@@ -159,7 +177,7 @@ fn parse_u16_into(raw: &str, target: &mut u16) -> Option<&'static str> {
             *target = p;
             None
         }
-        _ => Some("Ожидается порт 1..65535"),
+        _ => Some("1..65535"),
     }
 }
 
@@ -173,6 +191,6 @@ fn parse_bool_into(raw: &str, target: &mut bool) -> Option<&'static str> {
             *target = false;
             None
         }
-        _ => Some("Ожидается on|off (или true|false, 1|0)"),
+        _ => Some("on | off (true | false, 1 | 0)"),
     }
 }

@@ -112,6 +112,7 @@ impl LangPack {
             console_prompt_title: " Консоль ".into(),
             console_output_title: " Вывод консоли ".into(),
             console_ready: "Консоль LocalBro готова. Введите 'help' для справки.".into(),
+            console_text: super::ConsoleText::builtin("ru"),
             console_unknown_cmd: "Неизвестная команда. Введите 'help'.".into(),
             console_help_lines: vec![
                 "--- Справка по командам консоли ---".into(),

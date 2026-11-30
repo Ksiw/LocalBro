@@ -31,11 +31,11 @@ pub fn render_password_file(users: &[BrokerUser]) -> Result<String, String> {
 
 pub fn import_users_from_file(path: &Path, users: &mut Vec<BrokerUser>) -> Result<usize, String> {
     let raw = std::fs::read_to_string(path)
-        .map_err(|e| format!("Не удалось прочитать {}: {e}", path.display()))?;
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     let trimmed = raw.trim();
     if trimmed.starts_with('[') {
         let imported: Vec<BrokerUser> = serde_json::from_str(trimmed)
-            .map_err(|e| format!("Ошибка JSON в {}: {e}", path.display()))?;
+            .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
         let mut count = 0;
         for mut u in imported {
             let name = u.username.trim().to_string();
@@ -116,7 +116,7 @@ pub fn export_users_to_file(path: &Path, users: &[BrokerUser]) -> Result<usize, 
         count += 1;
     }
     std::fs::write(path, out)
-        .map_err(|e| format!("Не удалось записать {}: {e}", path.display()))?;
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     Ok(count)
 }
 

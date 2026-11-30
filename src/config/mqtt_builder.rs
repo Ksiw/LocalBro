@@ -41,7 +41,7 @@ pub fn check_tls_config(config: &BrokerConfig) -> Result<(), String> {
             })
             .map_err(|error: MqttError| error.to_string())?;
     } else if config.websocket_tls_config.is_some() {
-        return Err("Для WSS необходим настроенный TLS".to_string());
+        return Err("WSS requires TLS to be configured".to_string());
     }
     Ok(())
 }
@@ -65,9 +65,9 @@ fn build_config(
         if write_files {
             let acl = render_acl_file(&settings.users, !settings.require_auth, &settings.bridge);
             super::files::write_private_file(&password_path, passwords.as_bytes())
-                .map_err(|e| format!("Не удалось записать passwords.txt: {e}"))?;
+                .map_err(|e| format!("Failed to write passwords.txt: {e}"))?;
             super::files::write_private_file(&acl_path, acl.as_bytes())
-                .map_err(|e| format!("Не удалось записать acl.txt: {e}"))?;
+                .map_err(|e| format!("Failed to write acl.txt: {e}"))?;
         }
         AuthConfig::new()
             .with_allow_anonymous(!settings.require_auth)
@@ -97,7 +97,7 @@ fn build_config(
         .unwrap_or_else(|| runtime_dir.join("storage"));
     if write_files && settings.persist_retained {
         super::files::private_dir(&config.storage_config.base_dir)
-            .map_err(|e| format!("Не удалось создать каталог хранения: {e}"))?;
+            .map_err(|e| format!("Failed to create the storage directory: {e}"))?;
     }
 
     if settings.websocket_enabled {

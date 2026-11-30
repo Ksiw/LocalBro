@@ -220,20 +220,20 @@ pub fn spawn_daemon_and_wait(config_path: &Path, socket_path: &Path) -> Result<P
     }
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Не удалось запустить демон: {e}"))?;
+        .map_err(|e| format!("Failed to start the daemon: {e}"))?;
     for _ in 0..60 {
         if let Some(live_sock) = find_live_socket(socket_path) {
             return Ok(live_sock);
         }
         if let Some(status) = child
             .try_wait()
-            .map_err(|e| format!("Ошибка ожидания демона: {e}"))?
+            .map_err(|e| format!("Failed while waiting for the daemon: {e}"))?
         {
-            return Err(format!("Демон завершился до запуска сокета (код {status})"));
+            return Err(format!("Daemon exited before opening its control socket ({status})"));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err("Таймаут ожидания запуска фонового демона".to_string())
+    Err("Timed out waiting for the daemon to start".to_string())
 }
 
 pub fn daemon_is_alive(socket_path: &Path) -> bool {
@@ -244,19 +244,19 @@ pub fn daemon_is_alive(socket_path: &Path) -> bool {
 pub fn send_request_unix(socket_path: &Path, req: &CtlRequest) -> Result<CtlResponse, String> {
     use std::os::unix::net::UnixStream;
     let mut stream = UnixStream::connect(socket_path)
-        .map_err(|e| format!("Не удалось подключиться к сокету демона: {e}"))?;
+        .map_err(|e| format!("Failed to connect to the daemon socket: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let payload = serde_json::to_string(req).map_err(|e| e.to_string())?;
     stream
         .write_all(format!("{payload}\n").as_bytes())
-        .map_err(|e| format!("Ошибка записи в сокет: {e}"))?;
+        .map_err(|e| format!("Failed to write to the control socket: {e}"))?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader
         .read_line(&mut line)
-        .map_err(|e| format!("Ошибка чтения ответа демона: {e}"))?;
-    serde_json::from_str(line.trim()).map_err(|e| format!("Ошибка разбора ответа демона: {e}"))
+        .map_err(|e| format!("Failed to read the daemon response: {e}"))?;
+    serde_json::from_str(line.trim()).map_err(|e| format!("Failed to parse the daemon response: {e}"))
 }
 
 #[cfg(unix)]
@@ -343,7 +343,7 @@ pub fn spawn_unix_control_server(
         Ok((listener, lock))
     };
     let (listener, lock) =
-        start().map_err(|e| format!("Не удалось открыть сокет {}: {e}", socket_path.display()))?;
+        start().map_err(|e| format!("Failed to open socket {}: {e}", socket_path.display()))?;
 
     Ok(std::thread::spawn(move || {
         let _lock = lock;

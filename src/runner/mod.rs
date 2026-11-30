@@ -27,7 +27,7 @@ pub struct BrokerController {
 impl BrokerController {
     pub fn new() -> Result<Self, String> {
         let runtime = tokio::runtime::Runtime::new()
-            .map_err(|e| format!("Не удалось создать tokio runtime: {e}"))?;
+            .map_err(|e| format!("Failed to create the Tokio runtime: {e}"))?;
         Ok(Self {
             runtime,
             running_task: None,
@@ -75,7 +75,7 @@ impl BrokerController {
                     self.join_broker(h);
                 }
                 if self.stop_tx.take().is_some() && self.last_error().is_none() {
-                    self.record_failure("MQTT-брокер неожиданно остановился");
+                    self.record_failure("MQTT broker stopped unexpectedly");
                 }
                 self.stats = None;
                 return false;
@@ -115,10 +115,10 @@ impl BrokerController {
             .block_on(async move {
                 let broker = MqttBroker::with_config(config)
                     .await
-                    .map_err(|e| format!("Ошибка запуска брокера: {e}"))?;
+                    .map_err(|e| format!("Failed to start the broker: {e}"))?;
                 let shutdown_tx = broker
                     .shutdown_sender()
-                    .ok_or_else(|| "shutdown_sender недоступен".to_string())?;
+                    .ok_or_else(|| "Broker shutdown sender unavailable".to_string())?;
                 let ready_rx = broker.ready_receiver();
                 let stats = broker.stats();
                 Ok::<_, String>((broker, shutdown_tx, ready_rx, stats))
@@ -127,7 +127,7 @@ impl BrokerController {
         self.stats = Some(stats);
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         self.stop_tx = Some(stop_tx);
-        self.push_log(format!("Брокер запускается на [{bind_desc}]..."));
+        self.push_log(format!("Starting the broker on [{bind_desc}]..."));
 
         let logs = Arc::clone(&self.logs);
         let last_error = Arc::clone(&self.last_error);
@@ -142,7 +142,7 @@ impl BrokerController {
                         if guard.0.len() >= MAX_LOG_LINES {
                             guard.0.pop_front();
                         }
-                        guard.0.push_back(format!("Брокер готов и принимает подключения ({bind_desc})"));
+                        guard.0.push_back(format!("Broker is ready and accepting connections ({bind_desc})"));
                         guard.1 += 1;
                     }
                     if stop_rx.await.is_ok() {
@@ -156,7 +156,7 @@ impl BrokerController {
                     () = stop_when_ready => run.await,
                 };
                 if let Err(err) = run_res {
-                    let msg = format!("Брокер остановлен с ошибкой: {err}");
+                    let msg = format!("Broker stopped with an error: {err}");
                     if let Ok(mut e) = last_error.lock() {
                         *e = Some(msg.clone());
                     }
@@ -171,7 +171,7 @@ impl BrokerController {
                     if guard.0.len() >= MAX_LOG_LINES {
                         guard.0.pop_front();
                     }
-                    guard.0.push_back("Брокер остановлен".to_string());
+                    guard.0.push_back("Broker stopped".to_string());
                     guard.1 += 1;
                 }
             });
@@ -197,7 +197,7 @@ impl BrokerController {
 
     fn join_broker(&self, handle: JoinHandle<()>) {
         if handle.join().is_err() {
-            self.record_failure("Поток MQTT-брокера аварийно завершился");
+            self.record_failure("MQTT broker thread panicked");
         }
     }
 
@@ -229,7 +229,7 @@ pub fn run_daemon_with_control(
         let cfg = build_mqtt5_config(&settings, &runtime_dir)?;
         controller.start(cfg)?;
     } else {
-        controller.push_log("Брокер не запущен автоматически (auto_start=false)".to_string());
+        controller.push_log("Broker automatic start disabled (auto_start=false)".to_string());
     }
 
     let lang = crate::i18n::LangPack::load(&settings.language)
@@ -272,7 +272,7 @@ pub fn run_daemon_with_control(
 
     let result = shared
         .lock()
-        .map_err(|_| "Не удалось получить состояние MQTT-брокера")
+        .map_err(|_| "Failed to read the MQTT broker state")
         .map(|mut guard| {
             guard.controller.is_running();
             guard.controller.stop();

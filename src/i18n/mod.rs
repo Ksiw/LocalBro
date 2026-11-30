@@ -1,5 +1,6 @@
 //! Internationalization (i18n) support and built-in language packs.
 
+mod console;
 mod de;
 mod en;
 mod es;
@@ -10,6 +11,8 @@ mod zh;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+pub(crate) use console::message;
+use console::ConsoleText;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -84,6 +87,7 @@ pub struct LangPack {
     pub console_help_lines: Vec<String>,
     pub console_no_users: String,
     pub console_users_prefix: String,
+    pub(crate) console_text: ConsoleText,
     pub hint_server: String,
     pub hint_users: String,
     pub hint_sysinfo: String,
@@ -222,7 +226,7 @@ fn default_subscription_limit_label() -> String {
 
 impl Default for LangPack {
     fn default() -> Self {
-        Self::ru()
+        Self::en()
     }
 }
 
@@ -236,8 +240,8 @@ impl LangPack {
     /// Loads a built-in language pack by code or from a JSON file path.
     pub fn load(spec: &str) -> Result<Self, String> {
         match spec.trim().to_lowercase().as_str() {
-            "" | "ru" => Ok(Self::ru()),
-            "en" => Ok(Self::en()),
+            "ru" => Ok(Self::ru()),
+            "" | "en" => Ok(Self::en()),
             "zh" | "cn" => Ok(Self::zh()),
             "es" => Ok(Self::es()),
             "de" => Ok(Self::de()),
@@ -287,7 +291,7 @@ mod tests {
 
     #[test]
     fn load_aliases_and_unknown_file_error() {
-        assert_eq!(LangPack::load("").unwrap().tab_sysinfo, LangPack::ru().tab_sysinfo);
+        assert_eq!(LangPack::load("").unwrap().tab_sysinfo, LangPack::en().tab_sysinfo);
         assert_eq!(LangPack::load("CN").unwrap().tab_sysinfo, LangPack::zh().tab_sysinfo);
         assert!(LangPack::load("/nonexistent/lang_pack_12345.json").is_err());
     }

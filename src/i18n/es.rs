@@ -99,6 +99,7 @@ impl LangPack {
             console_prompt_title: " Consola ".into(),
             console_output_title: " Salida de Consola ".into(),
             console_ready: "Consola lista. Escriba 'help' para ver los comandos.".into(),
+            console_text: super::ConsoleText::builtin("es"),
             console_unknown_cmd: "Comando desconocido. Escriba 'help'.".into(),
             console_help_lines: vec![
                 "--- Comandos de Consola ---".into(),

@@ -109,7 +109,10 @@ fn get_set_and_lang_commands() {
     assert!(!out.ok);
     assert_eq!(cfg.max_subscriptions_per_client, 0);
     let out = run_cmd("help", &mut cfg, &mut idx);
-    assert!(out.lines.iter().any(|line| line.contains("set max_subscriptions_per_client")));
+    assert!(out
+        .lines
+        .iter()
+        .any(|line| line.contains("set max_subscriptions_per_client")));
 
     let out = run_cmd("set ws on", &mut cfg, &mut idx);
     assert!(out.ok);
@@ -122,6 +125,49 @@ fn get_set_and_lang_commands() {
 
     let out = run_cmd("lang /nonexistent_lang_12345.json", &mut cfg, &mut idx);
     assert!(!out.ok);
+}
+
+#[test]
+fn console_commands_use_the_active_language_pack() {
+    let cases = [
+        ("en", "Usage", "Unknown"),
+        ("ru", "Использование", "Неизвестный"),
+        ("zh", "用法", "未知"),
+        ("es", "Uso", "desconocida"),
+        ("de", "Verwendung", "Unbekannter"),
+        ("fr", "Utilisation", "inconnue"),
+    ];
+    for (code, usage, unknown) in cases {
+        let lang = LangPack::load(code).unwrap();
+        let mut settings = StandaloneBrokerConfig::default();
+        let metrics = TelemetrySnapshot::default();
+        let mut user_idx = 0;
+        let mut command = |cmd| {
+            exec_core(
+                cmd,
+                &mut settings,
+                false,
+                &metrics,
+                &lang,
+                &mut user_idx,
+                false,
+            )
+        };
+        for cmd in ["user add", "set port"] {
+            let output = command(cmd);
+            assert!(!output.ok);
+            assert!(output.lines[0].starts_with(usage), "{code}: {cmd}");
+        }
+        assert!(
+            command("get invalid_key").lines[0].contains(unknown),
+            "{code}"
+        );
+        assert!(
+            command("user add alice").lines[0].contains("alice"),
+            "{code}"
+        );
+        assert!(!command("user add alice").ok, "{code}");
+    }
 }
 
 #[test]

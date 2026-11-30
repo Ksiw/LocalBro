@@ -174,7 +174,7 @@ pub fn run_tui(
     let live_sock = find_live_socket(&socket_path);
     if attach_only && live_sock.is_none() {
         return Err(format!(
-            "Фоновый демон LocalBro не найден (проверены {} и /run/localbro/localbro.sock)",
+            "LocalBro daemon not found (checked {} and /run/localbro/localbro.sock)",
             socket_path.display()
         )
         .into());
