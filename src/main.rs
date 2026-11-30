@@ -10,13 +10,22 @@ mod tui;
 
 use std::error::Error;
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use config::{load_config_file, save_standalone_config, LoadedConfig, StandaloneBrokerConfig};
 use daemon_ctl::{default_socket_path, find_live_socket, send_request_unix, CtlRequest, CtlResponse};
 use runner::{run_daemon_with_control, run_headless};
 
 const DEFAULT_CONFIG_NAME: &str = "broker.json";
+
+fn default_config_path() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local_app_data).join("LocalBro").join(DEFAULT_CONFIG_NAME);
+    }
+    PathBuf::from(DEFAULT_CONFIG_NAME)
+}
+
 
 fn print_help() {
     println!(
@@ -27,7 +36,7 @@ fn print_help() {
   localbro ctl [--socket <PATH>] [--json] <КОМАНДА... | ->
 
 Опции:
-  --config <PATH>      Путь к JSON-конфигу (по умолчанию ./broker.json)
+  --config <PATH>      Путь к JSON-конфигу (по умолчанию ./broker.json на Unix)
   --tui                Запустить TUI (подключиться к демону или управлять им)
   --attach             Подключить TUI только к уже запущенному фоновому демону
   --socket <PATH>      Путь к сокету управления демоном
@@ -35,12 +44,17 @@ fn print_help() {
   --managed            Управляемый режим для запуска из mqtt_control_rs
   ctl <CMD... | ->     Выполнить консольную команду в работающем демоне (- = читать из stdin)
   --json               Вывод ответа ctl в формате JSON
-  --init [PATH]        Создать стартовый конфиг (по умолчанию ./broker.json) и выйти
+  --init [PATH]        Создать стартовый конфиг и выйти
   --check [PATH]       Проверить конфиг и выйти
   --lang <CODE|FILE>   Язык (ru, en, zh, es, de, fr) или путь к JSON-файлу
   --export-lang <PATH> Выгрузить шаблон языкового пакета в JSON и выйти
   -h, --help           Показать справку
-  -V, --version     Показать версию",
+  -V, --version     Показать версию
+
+Лимит подписок на клиента:
+  localbro ctl get max_subscriptions_per_client
+  localbro ctl set max_subscriptions_per_client 512
+  0 отключает лимит. Выполните ctl save для сохранения и ctl restart для применения.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -116,7 +130,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 init_mode = true;
                 if let Some(next) = args.peek() {
                     if !next.starts_with('-') {
-                        config_path = Some(PathBuf::from(args.next().unwrap()));
+                        if let Some(p) = args.next() {
+                            config_path = Some(PathBuf::from(p));
+                        }
                     }
                 }
             }
@@ -124,7 +140,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 check_mode = true;
                 if let Some(next) = args.peek() {
                     if !next.starts_with('-') {
-                        config_path = Some(PathBuf::from(args.next().unwrap()));
+                        if let Some(p) = args.next() {
+                            config_path = Some(PathBuf::from(p));
+                        }
                     }
                 }
             }
@@ -143,15 +161,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     if init_mode {
-        let target = config_path.unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_NAME));
+        let target = config_path.unwrap_or_else(default_config_path);
         let default_cfg = StandaloneBrokerConfig::default();
         save_standalone_config(&target, &default_cfg)?;
         println!("Создан конфиг брокера: {}", target.display());
         return Ok(());
     }
 
-    let resolved_path = config_path.unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_NAME));
-    let runtime_dir = std::env::temp_dir().join("localbro_runtime");
+    let resolved_path = config_path.unwrap_or_else(default_config_path);
+    let runtime_dir = if let Some(state_dir) = std::env::var_os("STATE_DIRECTORY") {
+        PathBuf::from(state_dir).join("data")
+    } else {
+        let mut path = resolved_path.as_os_str().to_os_string();
+        path.push(".localbro");
+        PathBuf::from(path)
+    };
     let socket_path = socket_path.unwrap_or_else(default_socket_path);
 
     if ctl_mode {
@@ -160,11 +184,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     if check_mode {
         match load_config_file(&resolved_path)? {
-            LoadedConfig::Standalone { settings, .. } => {
-                let _ = config::build_mqtt5_config(&settings, &runtime_dir)?;
-            }
+            LoadedConfig::Standalone { settings, .. } => config::check_standalone_config(&settings)?,
             LoadedConfig::RawMqtt5(cfg) => {
                 cfg.validate()?;
+                config::check_tls_config(&cfg)?;
             }
         }
         println!("Конфиг валиден: {}", resolved_path.display());
@@ -187,14 +210,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 LoadedConfig::Standalone { settings, .. } => {
                     config::build_mqtt5_config(&settings, &runtime_dir)?
                 }
-                LoadedConfig::RawMqtt5(cfg) => cfg,
+                LoadedConfig::RawMqtt5(cfg) => *cfg,
             };
             return run_headless(mqtt5_cfg, true);
         }
         let settings = if resolved_path.exists() {
             match load_config_file(&resolved_path)? {
-                LoadedConfig::Standalone { settings, .. } => settings,
-                LoadedConfig::RawMqtt5(cfg) => return run_headless(cfg, false),
+                LoadedConfig::Standalone { settings, .. } => *settings,
+                LoadedConfig::RawMqtt5(cfg) => return run_headless(*cfg, false),
             }
         } else {
             StandaloneBrokerConfig::default()
@@ -205,10 +228,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (settings, save_path) = if resolved_path.exists() {
         match load_config_file(&resolved_path)? {
             LoadedConfig::Standalone { settings, path } => {
-                (settings, path.unwrap_or(resolved_path))
+                (*settings, path.unwrap_or(resolved_path))
             }
             LoadedConfig::RawMqtt5(cfg) if !attach_mode => {
-                return run_headless(cfg, false);
+                return run_headless(*cfg, false);
             }
             LoadedConfig::RawMqtt5(_) => (StandaloneBrokerConfig::default(), resolved_path),
         }
@@ -230,7 +253,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn run_ctl(
-    preferred_sock: &PathBuf,
+    preferred_sock: &Path,
     ctl_args: &[String],
     json_out: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -243,7 +266,7 @@ fn run_ctl(
 
     let send_one = |cmd: &str| -> Result<bool, Box<dyn Error>> {
         let resp = send_request_unix(&sock, &CtlRequest::Exec(cmd.to_string()))
-            .map_err(|e| std::io::Error::other(e))?;
+            .map_err(std::io::Error::other)?;
         match resp {
             CtlResponse::Exec { ok, lines } => {
                 if json_out {
@@ -296,7 +319,8 @@ mod tests {
         let cfg = StandaloneBrokerConfig::default();
         let built = build_mqtt5_config(&cfg, &dir).expect("valid default config");
         assert_eq!(built.bind_addresses.len(), 1);
-        assert_eq!(built.bind_addresses[0].port(), 1883);
+        assert_eq!(built.bind_addresses[0].to_string(), "127.0.0.1:1883");
+        assert_eq!(built.storage_config.base_dir, dir.join("storage"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

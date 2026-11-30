@@ -1,20 +1,25 @@
-//! Top-level TUI rendering: header, metrics bar, modals, and footer.
+//! Top-level TUI rendering: header, metrics bar, and footer.
+//!
+//! Modal drawing is in [`super::render_modals`].
 
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::cat_pet::{draw_cat_and_bubble, draw_donate_modal};
 use crate::config::BrokerBindMode;
 use crate::file_picker::draw_file_picker_modal;
 
+use super::render_modals::{draw_kill_daemon_confirm_modal, draw_quit_confirm_modal};
 use super::tabs::{
     draw_about_tab, draw_console_tab, draw_help_tab, draw_server_tab, draw_sysinfo_tab,
     draw_users_tab,
 };
-use super::{format_bytes, format_uptime, BrokerBackend, MouseAction, Tab, TuiState, THEME};
+use super::{format_bytes, format_uptime, BrokerBackend, MouseAction, Tab};
+use super::state::TuiState;
+use super::THEME;
 
 pub(super) fn draw_ui(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend) {
     state.click_targets.clear();
@@ -305,176 +310,10 @@ pub(crate) fn draw_tui_button(f: &mut Frame, rect: Rect, raw_label: &str, primar
             clean.to_string(),
             Style::default().fg(fg).bg(bg),
         )))
-        .alignment(ratatui::layout::Alignment::Center)
+        .alignment(Alignment::Center)
         .block(block),
         rect,
     );
-}
-
-fn draw_two_button_confirm_modal(
-    f: &mut Frame,
-    state: &mut TuiState,
-    area: Rect,
-    width: u16,
-    title: &str,
-    prompt: &str,
-    yes_label: &str,
-    no_label: &str,
-    yes_action: MouseAction,
-    no_action: MouseAction,
-    border_color: Color,
-) {
-    let prompt_lines = prompt.lines().count().max(2) as u16;
-    let w = width.min(area.width.saturating_sub(4));
-    let h = (prompt_lines + 6).min(area.height.saturating_sub(4));
-    if w < 28 || h < 7 {
-        return;
-    }
-    let x = area.x + (area.width.saturating_sub(w)) / 2;
-    let y = area.y + (area.height.saturating_sub(h)) / 2;
-    let popup = Rect::new(x, y, w, h);
-
-    f.render_widget(Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(Span::styled(title, Style::default().fg(THEME.highlight)))
-        .style(Style::default().bg(THEME.bg).fg(border_color));
-    f.render_widget(block, popup);
-
-    let inner = Layout::default()
-        .direction(Direction::Vertical)
-        .margin(1)
-        .constraints([Constraint::Length(prompt_lines), Constraint::Length(3)])
-        .split(popup);
-
-    f.render_widget(
-        Paragraph::new(prompt).style(Style::default().fg(THEME.text_light)),
-        inner[0],
-    );
-
-    let btn_cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(48),
-            Constraint::Length(2),
-            Constraint::Percentage(48),
-        ])
-        .split(inner[1]);
-
-    draw_tui_button(f, btn_cols[0], yes_label, true);
-    draw_tui_button(f, btn_cols[2], no_label, false);
-
-    state.add_click_target(btn_cols[0], yes_action);
-    state.add_click_target(btn_cols[2], no_action);
-}
-
-fn draw_kill_daemon_confirm_modal(
-    f: &mut Frame,
-    state: &mut TuiState,
-    backend: &mut BrokerBackend,
-    area: Rect,
-) {
-    let title = state.lang.kill_daemon_confirm_title.clone();
-    let prompt = if backend.is_running() {
-        state.lang.kill_daemon_confirm_prompt.clone()
-    } else {
-        state.lang.kill_daemon_confirm_prompt_stopped.clone()
-    };
-    let yes = state.lang.quit_confirm_yes.clone();
-    let no = state.lang.quit_confirm_no.clone();
-    draw_two_button_confirm_modal(
-        f,
-        state,
-        area,
-        66,
-        &title,
-        &prompt,
-        &yes,
-        &no,
-        MouseAction::KillDaemonConfirmYes,
-        MouseAction::KillDaemonConfirmNo,
-        THEME.red,
-    );
-}
-
-fn draw_quit_confirm_modal(f: &mut Frame, state: &mut TuiState, backend: &BrokerBackend, area: Rect) {
-    if !backend.is_connected() {
-        let title = state.lang.quit_confirm_title.clone();
-        let prompt = state.lang.quit_confirm_prompt.clone();
-        let yes = state.lang.quit_confirm_yes.clone();
-        let no = state.lang.quit_confirm_no.clone();
-        draw_two_button_confirm_modal(
-            f,
-            state,
-            area,
-            46,
-            &title,
-            &prompt,
-            &yes,
-            &no,
-            MouseAction::QuitConfirmYes,
-            MouseAction::QuitConfirmNo,
-            THEME.border_active,
-        );
-        return;
-    }
-
-    let w = 68.min(area.width.saturating_sub(4));
-    let h = 8.min(area.height.saturating_sub(4));
-    if w < 28 || h < 7 {
-        return;
-    }
-    let x = area.x + (area.width.saturating_sub(w)) / 2;
-    let y = area.y + (area.height.saturating_sub(h)) / 2;
-    let popup = Rect::new(x, y, w, h);
-
-    f.render_widget(Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(Span::styled(
-            state.lang.quit_confirm_title.as_str(),
-            Style::default().fg(THEME.highlight),
-        ))
-        .style(Style::default().bg(THEME.bg).fg(THEME.border_active));
-    f.render_widget(block, popup);
-
-    let inner = Layout::default()
-        .direction(Direction::Vertical)
-        .margin(1)
-        .constraints([Constraint::Length(2), Constraint::Length(3)])
-        .split(popup);
-
-    f.render_widget(
-        Paragraph::new(state.lang.quit_confirm_prompt.as_str())
-            .style(Style::default().fg(THEME.text_light)),
-        inner[0],
-    );
-
-    let btn_cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(31),
-            Constraint::Length(1),
-            Constraint::Percentage(37),
-            Constraint::Length(1),
-            Constraint::Percentage(31),
-        ])
-        .split(inner[1]);
-
-    draw_tui_button(f, btn_cols[0], state.lang.quit_confirm_yes.as_str(), true);
-    draw_tui_button(
-        f,
-        btn_cols[2],
-        state.lang.quit_confirm_kill_daemon.as_str(),
-        false,
-    );
-    draw_tui_button(f, btn_cols[4], state.lang.quit_confirm_no.as_str(), false);
-
-    state.add_click_target(btn_cols[0], MouseAction::QuitConfirmYes);
-    state.add_click_target(btn_cols[2], MouseAction::QuitConfirmKillDaemon);
-    state.add_click_target(btn_cols[4], MouseAction::QuitConfirmNo);
 }
 
 fn draw_footer(f: &mut Frame, state: &TuiState, area: Rect) {

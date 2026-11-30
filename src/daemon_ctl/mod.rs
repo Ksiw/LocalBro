@@ -1,9 +1,19 @@
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+mod transport;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{send_request_unix, spawn_unix_control_server};
 
 use crate::config::{build_mqtt5_config, save_standalone_config, StandaloneBrokerConfig};
 use crate::i18n::LangPack;
@@ -22,7 +32,7 @@ pub enum CtlRequest {
     Restart,
     Save,
     Shutdown,
-    SetSettings(StandaloneBrokerConfig),
+    SetSettings(Box<StandaloneBrokerConfig>),
     Exec(String),
 }
 
@@ -31,9 +41,9 @@ pub enum CtlResponse {
     Pong,
     State {
         running: bool,
-        settings: Option<StandaloneBrokerConfig>,
+        settings: Option<Box<StandaloneBrokerConfig>>,
         settings_rev: u64,
-        telemetry: TelemetrySnapshot,
+        telemetry: Box<TelemetrySnapshot>,
         new_logs: Vec<String>,
         total_logs: usize,
         last_error: Option<String>,
@@ -49,13 +59,25 @@ pub enum CtlResponse {
 pub fn default_socket_path() -> PathBuf {
     #[cfg(unix)]
     {
-        let uid = unsafe { libc::getuid() };
-        PathBuf::from(format!("/tmp/localbro-{uid}.sock"))
+        unix_socket_dir().join("control.sock")
     }
     #[cfg(not(unix))]
     {
-        std::env::temp_dir().join("localbro.ctl")
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("LocalBro")
+            .join("localbro.ctl")
     }
+}
+
+#[cfg(unix)]
+fn unix_socket_dir() -> PathBuf {
+    let uid = unsafe { libc::geteuid() };
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| Path::new(value).is_absolute())
+        .map(|base| PathBuf::from(base).join("localbro"))
+        .unwrap_or_else(|| PathBuf::from(format!("/tmp/localbro-{uid}")))
 }
 
 pub fn find_live_socket(preferred: &Path) -> Option<PathBuf> {
@@ -124,12 +146,12 @@ impl DaemonSharedState {
                 let telemetry = self.metrics.sample(stats.as_deref());
                 let (new_logs, total_logs) = self.controller.logs_since(since_log_seq);
                 let settings = (known_settings_rev != self.settings_rev)
-                    .then(|| self.settings.clone());
+                    .then(|| Box::new(self.settings.clone()));
                 CtlResponse::State {
                     running: self.controller.is_running(),
                     settings,
                     settings_rev: self.settings_rev,
-                    telemetry,
+                    telemetry: Box::new(telemetry),
                     new_logs,
                     total_logs,
                     last_error: self.controller.last_error(),
@@ -157,7 +179,7 @@ impl DaemonSharedState {
                         self.lang = pack;
                     }
                 }
-                self.settings = new_settings;
+                self.settings = *new_settings;
                 self.settings_rev = self.settings_rev.wrapping_add(1);
                 CtlResponse::Ok("settings updated".to_string())
             }
@@ -166,7 +188,7 @@ impl DaemonSharedState {
                 CtlResponse::Exec { ok, lines }
             }
             CtlRequest::Shutdown => {
-                self.shutdown.notify_waiters();
+                self.shutdown.notify_one();
                 CtlResponse::Ok("shutting down".to_string())
             }
         }
@@ -214,22 +236,8 @@ pub fn spawn_daemon_and_wait(config_path: &Path, socket_path: &Path) -> Result<P
     Err("Таймаут ожидания запуска фонового демона".to_string())
 }
 
-#[cfg(unix)]
 pub fn daemon_is_alive(socket_path: &Path) -> bool {
-    if !socket_path.exists() {
-        return false;
-    }
-    send_request_unix(socket_path, &CtlRequest::Ping)
-        .is_ok_and(|r| matches!(r, CtlResponse::Pong))
-}
-
-#[cfg(not(unix))]
-const WIN_CTL_ADDR: &str = "127.0.0.1:19883";
-
-#[cfg(not(unix))]
-pub fn daemon_is_alive(socket_path: &Path) -> bool {
-    send_request_unix(socket_path, &CtlRequest::Ping)
-        .is_ok_and(|r| matches!(r, CtlResponse::Pong))
+    send_request_unix(socket_path, &CtlRequest::Ping).is_ok_and(|r| matches!(r, CtlResponse::Pong))
 }
 
 #[cfg(unix)]
@@ -251,117 +259,116 @@ pub fn send_request_unix(socket_path: &Path, req: &CtlRequest) -> Result<CtlResp
     serde_json::from_str(line.trim()).map_err(|e| format!("Ошибка разбора ответа демона: {e}"))
 }
 
-#[cfg(not(unix))]
-pub fn send_request_unix(token_path: &Path, req: &CtlRequest) -> Result<CtlResponse, String> {
-    use std::net::TcpStream;
-    let token = std::fs::read_to_string(token_path).unwrap_or_default();
-    let mut stream = TcpStream::connect(WIN_CTL_ADDR)
-        .map_err(|e| format!("Не удалось подключиться к демону ({WIN_CTL_ADDR}): {e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-    let payload = serde_json::to_string(&(token.trim(), req)).map_err(|e| e.to_string())?;
-    stream
-        .write_all(format!("{payload}\n").as_bytes())
-        .map_err(|e| format!("Ошибка записи в канал управления: {e}"))?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("Ошибка чтения ответа демона: {e}"))?;
-    serde_json::from_str(line.trim()).map_err(|e| format!("Ошибка разбора ответа демона: {e}"))
-}
-
 #[cfg(unix)]
 pub fn spawn_unix_control_server(
     socket_path: PathBuf,
     shared: Arc<Mutex<DaemonSharedState>>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
-    use std::ffi::CString;
-    use std::os::unix::net::UnixListener;
+    use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+    use std::io;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{
+        DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt,
+    };
+    use std::os::unix::net::{UnixListener, UnixStream};
 
-    if socket_path.exists() {
-        if daemon_is_alive(&socket_path) {
-            return Err(format!(
-                "Демон LocalBro уже запущен ({})",
-                socket_path.display()
+    let start = || -> io::Result<_> {
+        let parent = socket_path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let default_dir = unix_socket_dir();
+        if parent == default_dir {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+            let meta = fs::symlink_metadata(parent)?;
+            if !meta.is_dir()
+                || meta.uid() != unsafe { libc::geteuid() }
+                || meta.mode() & 0o077 != 0
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "unsafe control directory",
+                ));
+            }
+        }
+        if fs::metadata(parent)?.mode() & 0o022 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "control directory is writable by other users",
             ));
         }
-        let _ = std::fs::remove_file(&socket_path);
-    }
-
-    let listener = UnixListener::bind(&socket_path)
-        .map_err(|e| format!("Не удалось создать сокет {}: {e}", socket_path.display()))?;
-    if let Ok(c_path) = CString::new(socket_path.to_string_lossy().as_bytes()) {
-        unsafe {
-            libc::chmod(c_path.as_ptr(), 0o600);
+        let mut lock_path = socket_path.as_os_str().to_os_string();
+        lock_path.push(".lock");
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(lock_path)?;
+        // Hold the lock through the entire listener lifetime, including stale socket cleanup.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(io::Error::last_os_error());
         }
-    }
 
-    let handle = std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else {
-                break;
-            };
-            let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| panic!("clone")));
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
-                let resp = match serde_json::from_str::<CtlRequest>(line.trim()) {
-                    Ok(req) => match shared.lock() {
-                        Ok(mut guard) => guard.handle_request(req),
-                        Err(_) => CtlResponse::Err("daemon lock poisoned".to_string()),
-                    },
-                    Err(e) => CtlResponse::Err(format!("bad request: {e}")),
-                };
-                if let Ok(json) = serde_json::to_string(&resp) {
-                    let _ = stream.write_all(format!("{json}\n").as_bytes());
+        match fs::symlink_metadata(&socket_path) {
+            Ok(meta) if meta.file_type().is_socket() => match UnixStream::connect(&socket_path) {
+                Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
+                    fs::remove_file(&socket_path)?
                 }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        "control socket already in use",
+                    ))
+                }
+            },
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "control path is not a socket",
+                ))
             }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
         }
-    });
-    Ok(handle)
+        let listener = UnixListener::bind(&socket_path)?;
+        if let Err(err) = fs::set_permissions(&socket_path, Permissions::from_mode(0o600)) {
+            let _ = fs::remove_file(&socket_path);
+            return Err(err);
+        }
+        Ok((listener, lock))
+    };
+    let (listener, lock) =
+        start().map_err(|e| format!("Не удалось открыть сокет {}: {e}", socket_path.display()))?;
+
+    Ok(std::thread::spawn(move || {
+        let _lock = lock;
+        transport::serve_connections(listener.incoming(), move |mut stream| {
+            let request = transport::read_request(BufReader::new(&stream), |timeout| {
+                stream.set_read_timeout(Some(timeout))
+            });
+            let Ok(request) = request else { return };
+            let response = match serde_json::from_slice::<CtlRequest>(&request) {
+                Ok(req) => match shared.lock() {
+                    Ok(mut guard) => guard.handle_request(req),
+                    Err(_) => CtlResponse::Err("daemon lock poisoned".to_string()),
+                },
+                Err(_) => CtlResponse::Err("bad request".to_string()),
+            };
+            if stream
+                .set_write_timeout(Some(transport::IO_TIMEOUT))
+                .is_ok()
+                && serde_json::to_writer(&mut stream, &response).is_ok()
+            {
+                let _ = stream.write_all(b"\n");
+            }
+        });
+    }))
 }
 
-#[cfg(not(unix))]
-pub fn spawn_unix_control_server(
-    token_path: PathBuf,
-    shared: Arc<Mutex<DaemonSharedState>>,
-) -> Result<std::thread::JoinHandle<()>, String> {
-    use std::net::TcpListener;
-    if daemon_is_alive(&token_path) {
-        return Err(format!("Демон LocalBro уже запущен ({WIN_CTL_ADDR})"));
-    }
-    let token = crate::config::generate_device_key();
-    if let Some(parent) = token_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(&token_path, &token)
-        .map_err(|e| format!("Не удалось записать токен управления: {e}"))?;
-    let listener = TcpListener::bind(WIN_CTL_ADDR)
-        .map_err(|e| format!("Не удалось открыть локальный порт {WIN_CTL_ADDR}: {e}"))?;
-    let handle = std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else {
-                break;
-            };
-            let Ok(cloned) = stream.try_clone() else {
-                continue;
-            };
-            let mut reader = BufReader::new(cloned);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
-                let resp = match serde_json::from_str::<(String, CtlRequest)>(line.trim()) {
-                    Ok((req_tok, req)) if req_tok == token => match shared.lock() {
-                        Ok(mut guard) => guard.handle_request(req),
-                        Err(_) => CtlResponse::Err("daemon lock poisoned".to_string()),
-                    },
-                    Ok(_) => CtlResponse::Err("invalid control token".to_string()),
-                    Err(e) => CtlResponse::Err(format!("bad request: {e}")),
-                };
-                if let Ok(json) = serde_json::to_string(&resp) {
-                    let _ = stream.write_all(format!("{json}\n").as_bytes());
-                }
-            }
-        }
-    });
-    Ok(handle)
-}
+#[cfg(all(test, unix))]
+mod tests;

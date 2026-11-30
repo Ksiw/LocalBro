@@ -1,0 +1,201 @@
+//! Builds a validated `mqtt5::BrokerConfig` from [`StandaloneBrokerConfig`].
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+use mqtt5::broker::bridge::config::MqttVersion;
+use mqtt5::broker::bridge::{BridgeConfig, BridgeDirection, BridgeProtocol};
+use mqtt5::broker::config::{AuthConfig, BrokerConfig, StorageBackend, TlsConfig, WebSocketConfig};
+use mqtt5::broker::tls_acceptor::TlsAcceptorConfig;
+use mqtt5::{MqttError, QoS};
+
+use super::{BrokerBindMode, BrokerBridgeProto, BrokerBridgeSettings, StandaloneBrokerConfig};
+use crate::config::validate_settings;
+use crate::config::users::render_password_file;
+use crate::config::users::render_acl_file;
+
+/// Builds a validated `mqtt5::BrokerConfig`, writing runtime `passwords.txt` and `acl.txt`.
+pub fn build_mqtt5_config(
+    settings: &StandaloneBrokerConfig,
+    runtime_dir: &Path,
+) -> Result<BrokerConfig, String> {
+    build_config(settings, runtime_dir, true)
+}
+
+pub fn check_standalone_config(settings: &StandaloneBrokerConfig) -> Result<(), String> {
+    let config = build_config(settings, Path::new("."), false)?;
+    check_tls_config(&config)
+}
+
+pub fn check_tls_config(config: &BrokerConfig) -> Result<(), String> {
+    if let Some(tls) = &config.tls_config {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(|error| error.to_string())?;
+        runtime
+            .block_on(async {
+                TlsAcceptorConfig::from_broker_config(tls)
+                    .await?
+                    .build_acceptor()?;
+                Ok(())
+            })
+            .map_err(|error: MqttError| error.to_string())?;
+    } else if config.websocket_tls_config.is_some() {
+        return Err("Для WSS необходим настроенный TLS".to_string());
+    }
+    Ok(())
+}
+
+fn build_config(
+    settings: &StandaloneBrokerConfig,
+    runtime_dir: &Path,
+    write_files: bool,
+) -> Result<BrokerConfig, String> {
+    validate_settings(settings)?;
+
+    let password_path = runtime_dir.join("passwords.txt");
+    let acl_path = runtime_dir.join("acl.txt");
+    let allow_anonymous =
+        !settings.require_auth && settings.users.iter().all(|user| !user.enabled);
+
+    let mut auth = if allow_anonymous {
+        AuthConfig::new().with_allow_anonymous(true)
+    } else {
+        let passwords = render_password_file(&settings.users)?;
+        if write_files {
+            let acl = render_acl_file(&settings.users, !settings.require_auth, &settings.bridge);
+            super::files::write_private_file(&password_path, passwords.as_bytes())
+                .map_err(|e| format!("Не удалось записать passwords.txt: {e}"))?;
+            super::files::write_private_file(&acl_path, acl.as_bytes())
+                .map_err(|e| format!("Не удалось записать acl.txt: {e}"))?;
+        }
+        AuthConfig::new()
+            .with_allow_anonymous(!settings.require_auth)
+            .with_password_file(password_path)
+            .with_acl_file(acl_path)
+    };
+    auth.rate_limit.enabled = !allow_anonymous;
+
+    let mut config = BrokerConfig {
+        bind_addresses: vec![bind_address(&settings.bind_mode, settings.mqtt_port)],
+        auth_config: auth,
+        max_packet_size: 1024 * 1024,
+        max_subscriptions_per_client: settings.max_subscriptions_per_client,
+        max_retained_messages: 4096,
+        max_retained_message_size: 64 * 1024,
+        ..Default::default()
+    };
+    config.storage_config.backend = StorageBackend::Memory;
+    config.storage_config.enable_persistence = settings.persist_retained;
+    config.storage_config.persist_retained_only = true;
+    config.storage_config.base_dir = settings
+        .storage_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| runtime_dir.join("storage"));
+    if write_files && settings.persist_retained {
+        super::files::private_dir(&config.storage_config.base_dir)
+            .map_err(|e| format!("Не удалось создать каталог хранения: {e}"))?;
+    }
+
+    if settings.websocket_enabled {
+        config.websocket_config = Some(
+            WebSocketConfig::new()
+                .with_bind_address(bind_address(&settings.bind_mode, settings.websocket_port))
+                .with_path("/mqtt"),
+        );
+    }
+
+    if settings.tls.enabled {
+        let mut tls = TlsConfig::new(
+            settings.tls.certfile.trim().into(),
+            settings.tls.keyfile.trim().into(),
+        )
+        .with_bind_address(bind_address(&settings.bind_mode, settings.tls.port))
+        .with_require_client_cert(settings.tls.verify_peer && settings.tls.fail_if_no_peer_cert);
+        if settings.tls.verify_peer {
+            tls = tls.with_ca_file(settings.tls.cacertfile.trim().into());
+        }
+        config.tls_config = Some(tls);
+
+        if settings.websocket_tls_enabled {
+            config.websocket_tls_config = Some(
+                WebSocketConfig::new()
+                    .with_bind_address(bind_address(
+                        &settings.bind_mode,
+                        settings.websocket_tls_port,
+                    ))
+                    .with_path("/mqtt")
+                    .with_tls(true),
+            );
+        }
+    }
+
+    if let Some(bridge) = broker_bridge_config(&settings.bridge) {
+        config.bridges.push(bridge);
+    }
+
+    config.validate().map_err(|e| e.to_string())?;
+    Ok(config)
+}
+
+fn bind_address(mode: &BrokerBindMode, port: u16) -> SocketAddr {
+    let ip = match mode {
+        BrokerBindMode::LocalOnly => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        BrokerBindMode::LocalNetwork => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    };
+    SocketAddr::new(ip, port)
+}
+
+fn broker_bridge_config(bridge: &BrokerBridgeSettings) -> Option<BridgeConfig> {
+    if !bridge.enabled || bridge.host.trim().is_empty() {
+        return None;
+    }
+    let mut config = BridgeConfig::new(
+        "localbro_bridge",
+        format!("{}:{}", bridge.host.trim(), bridge.port),
+    );
+    config.protocol = if bridge.use_tls {
+        BridgeProtocol::Tls
+    } else {
+        BridgeProtocol::Tcp
+    };
+    config.use_tls = bridge.use_tls;
+    if bridge.use_tls && !bridge.ca_certfile.trim().is_empty() {
+        config.ca_file = Some(bridge.ca_certfile.trim().to_string());
+    }
+    config.protocol_version = match bridge.proto {
+        BrokerBridgeProto::Mqtt311 => MqttVersion::V311,
+        BrokerBridgeProto::Mqtt5 => MqttVersion::V50,
+    };
+    config.client_id = bridge.client_id.trim().to_string();
+    if !bridge.username.trim().is_empty() {
+        config.username = Some(bridge.username.trim().to_string());
+    }
+    if !bridge.password.trim().is_empty() {
+        config.password = Some(bridge.password.trim().to_string());
+    }
+    config.clean_start = false;
+    config.connection_retries = 2;
+
+    if !bridge.forward_topic.trim().is_empty() {
+        config = config.add_topic(
+            bridge.forward_topic.trim(),
+            BridgeDirection::Out,
+            QoS::AtLeastOnce,
+        );
+    }
+    if !bridge.subscription_topic.trim().is_empty() {
+        config = config.add_topic(
+            bridge.subscription_topic.trim(),
+            BridgeDirection::In,
+            QoS::AtLeastOnce,
+        );
+    }
+    if config.topics.is_empty() {
+        return None;
+    }
+    Some(config)
+}

@@ -1,0 +1,327 @@
+//! `TuiState` – the full runtime state of the TUI.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use ratatui::layout::Rect;
+use ratatui::widgets::ListState;
+
+use crate::cat_pet::CatPet;
+use crate::config::{save_standalone_config, StandaloneBrokerConfig};
+use crate::daemon_ctl::{send_request_unix, spawn_daemon_and_wait, CtlRequest, CtlResponse};
+use crate::i18n::LangPack;
+use crate::metrics::TelemetrySnapshot;
+use crate::file_picker::FilePickerState;
+
+use super::backend::BrokerBackend;
+use super::{ClickTarget, EditTarget, MouseAction, Tab};
+
+pub struct TuiState {
+    pub settings: StandaloneBrokerConfig,
+    pub lang: LangPack,
+    pub config_path: PathBuf,
+    pub runtime_dir: PathBuf,
+    pub socket_path: PathBuf,
+    pub tab: Tab,
+    pub server_row: usize,
+    pub server_list_state: ListState,
+    pub user_idx: usize,
+    pub sysinfo_scroll: usize,
+    pub console_scroll: usize,
+    pub help_scroll: usize,
+    pub editing: Option<(EditTarget, String)>,
+    pub file_picker: Option<FilePickerState>,
+    pub show_donate_modal: bool,
+    pub show_quit_confirm: bool,
+    pub show_kill_daemon_confirm: bool,
+    pub should_quit: bool,
+    pub cat: CatPet,
+    pub console_input: String,
+    pub console_history: Vec<String>,
+    pub console_history_idx: Option<usize>,
+    pub console_lines: VecDeque<String>,
+    pub synced_controller_logs: usize,
+    pub remote_settings_rev: u64,
+    pub click_targets: Vec<ClickTarget>,
+    pub status_line: String,
+    pub dirty: bool,
+    pub metrics: TelemetrySnapshot,
+}
+
+impl TuiState {
+    pub fn new(
+        settings: StandaloneBrokerConfig,
+        config_path: PathBuf,
+        runtime_dir: PathBuf,
+        socket_path: PathBuf,
+        lang: LangPack,
+    ) -> Self {
+        let mut server_list_state = ListState::default();
+        server_list_state.select(Some(1));
+        let ready = lang.console_ready.clone();
+        let status_ready = lang.status_ready.clone();
+        Self {
+            settings,
+            lang,
+            config_path,
+            runtime_dir,
+            socket_path,
+            tab: Tab::SysInfo,
+            server_row: 1,
+            server_list_state,
+            user_idx: 0,
+            sysinfo_scroll: 0,
+            console_scroll: 0,
+            help_scroll: 0,
+            editing: None,
+            file_picker: None,
+            show_donate_modal: false,
+            show_quit_confirm: false,
+            show_kill_daemon_confirm: false,
+            should_quit: false,
+            cat: CatPet::new(),
+            console_input: String::new(),
+            console_history: Vec::new(),
+            console_history_idx: None,
+            console_lines: VecDeque::from([ready]),
+            synced_controller_logs: 0,
+            remote_settings_rev: 0,
+            click_targets: Vec::new(),
+            status_line: status_ready,
+            dirty: false,
+            metrics: TelemetrySnapshot::default(),
+        }
+    }
+
+    pub(crate) fn add_click_target(&mut self, rect: Rect, action: MouseAction) {
+        self.click_targets.push(ClickTarget { rect, action });
+    }
+
+    pub(crate) fn push_console(&mut self, line: impl Into<String>) {
+        let ts = now_hms();
+        self.console_lines
+            .push_back(format!("[{ts}] {}", line.into()));
+        while self.console_lines.len() > 1000 {
+            self.console_lines.pop_front();
+        }
+    }
+
+    pub(crate) fn poll_backend(&mut self, backend: &mut BrokerBackend) {
+        if !backend.connected {
+            return;
+        }
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::GetState {
+                since_log_seq: self.synced_controller_logs,
+                known_settings_rev: self.remote_settings_rev,
+            },
+        ) {
+            Ok(CtlResponse::State {
+                running: r,
+                settings,
+                settings_rev,
+                telemetry,
+                new_logs,
+                total_logs,
+                last_error,
+            }) => {
+                backend.running = r;
+                if let Some(new_settings) = settings {
+                    if !self.dirty && self.editing.is_none() {
+                        self.settings = *new_settings;
+                        self.remote_settings_rev = settings_rev;
+                    }
+                }
+                self.metrics = *telemetry;
+                for line in new_logs {
+                    self.push_console(format!("[daemon] {line}"));
+                }
+                self.synced_controller_logs = total_logs;
+                if let Some(err) = last_error {
+                    self.status_line = err;
+                }
+            }
+            Ok(CtlResponse::Err(e)) => self.status_line = e,
+            Err(e) => {
+                backend.connected = false;
+                backend.running = false;
+                self.status_line = e;
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn start_broker(&mut self, backend: &mut BrokerBackend) {
+        if !backend.connected {
+            self.settings.auto_start = true;
+            if let Err(e) = save_standalone_config(&self.config_path, &self.settings) {
+                self.push_console(e.clone());
+                self.status_line = e;
+                return;
+            }
+            match spawn_daemon_and_wait(&self.config_path, &self.socket_path) {
+                Ok(live_sock) => {
+                    backend.socket_path = live_sock;
+                    backend.connected = true;
+                    self.synced_controller_logs = 0;
+                    self.remote_settings_rev = 0;
+                    self.dirty = false;
+                    self.poll_backend(backend);
+                    let msg = self.lang.status_daemon_started.clone();
+                    self.push_console(msg.clone());
+                    self.status_line = msg;
+                }
+                Err(e) => {
+                    self.push_console(e.clone());
+                    self.status_line = e;
+                }
+            }
+            return;
+        }
+        if self.dirty {
+            match send_request_unix(
+                &backend.socket_path,
+                &CtlRequest::SetSettings(Box::new(self.settings.clone())),
+            ) {
+                Ok(CtlResponse::Err(e)) => {
+                    self.status_line = e;
+                    return;
+                }
+                Err(e) => {
+                    self.status_line = e;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Start) {
+            Ok(CtlResponse::Ok(_)) => {
+                self.settings.auto_start = true;
+                self.status_line = self.lang.status_started.clone();
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn stop_broker(&mut self, backend: &mut BrokerBackend) {
+        if !backend.connected {
+            self.status_line = self.lang.status_stop.clone();
+            return;
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Stop) {
+            Ok(CtlResponse::Ok(_)) => {
+                self.settings.auto_start = false;
+                self.status_line = self.lang.status_stop.clone();
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn restart_broker(&mut self, backend: &mut BrokerBackend) {
+        if !backend.connected {
+            self.start_broker(backend);
+            return;
+        }
+        if self.dirty {
+            match send_request_unix(
+                &backend.socket_path,
+                &CtlRequest::SetSettings(Box::new(self.settings.clone())),
+            ) {
+                Ok(CtlResponse::Err(e)) => {
+                    self.status_line = e;
+                    return;
+                }
+                Err(e) => {
+                    self.status_line = e;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Restart) {
+            Ok(CtlResponse::Ok(_)) => self.status_line = self.lang.status_started.clone(),
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn shutdown_daemon(&mut self, backend: &mut BrokerBackend) -> bool {
+        if !backend.connected {
+            return true;
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Shutdown) {
+            Ok(CtlResponse::Ok(_)) => {
+                backend.connected = false;
+                backend.running = false;
+                self.synced_controller_logs = 0;
+                let msg = self.lang.status_daemon_stopped.clone();
+                self.push_console(msg.clone());
+                self.status_line = msg;
+                false
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => {
+                self.push_console(e.clone());
+                self.status_line = e;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn save_config(&mut self, backend: &BrokerBackend) {
+        if !backend.connected {
+            match save_standalone_config(&self.config_path, &self.settings) {
+                Ok(()) => {
+                    self.dirty = false;
+                    let msg = format!("{}: {}", self.lang.status_saved, self.config_path.display());
+                    self.push_console(msg.clone());
+                    self.status_line = msg;
+                }
+                Err(e) => {
+                    self.push_console(e.clone());
+                    self.status_line = e;
+                }
+            }
+            return;
+        }
+        if let Err(e) = backend.sync_settings(&self.settings) {
+            self.status_line = e;
+            return;
+        }
+        match send_request_unix(&backend.socket_path, &CtlRequest::Save) {
+            Ok(CtlResponse::Ok(msg)) => {
+                self.dirty = false;
+                self.status_line = msg;
+            }
+            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            _ => {}
+        }
+    }
+}
+
+fn now_hms() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    #[cfg(unix)]
+    {
+        let t = secs as libc::time_t;
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        let ptr = unsafe { libc::localtime_r(&t, tm.as_mut_ptr()) };
+        if !ptr.is_null() {
+            let tm = unsafe { tm.assume_init() };
+            return format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec);
+        }
+    }
+    let day_secs = secs % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}",
+        day_secs / 3600,
+        (day_secs % 3600) / 60,
+        day_secs % 60
+    )
+}

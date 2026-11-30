@@ -2,3 +2,4 @@ target/
 dist/
 broker.json
 *.log
+*.json.localbro/

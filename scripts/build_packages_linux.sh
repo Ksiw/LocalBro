@@ -3,6 +3,7 @@ set -euo pipefail
 
 build_deb() {
   need_cmd dpkg-deb
+  need_cmd readelf
   local version="$1"
   local package_arch="$2"
   local target_triple="$3"
@@ -10,6 +11,10 @@ build_deb() {
   arch="$(map_deb_arch "${package_arch}")"
   local binary_path
   binary_path="$(binary_path_for_target "${target_triple}" "")"
+  local glibc_version
+  glibc_version="$(LC_ALL=C readelf --version-info "${binary_path}" |
+    sed -nE 's/.*Name: GLIBC_([0-9.]+).*/\1/p' | sort -V | tail -n1)"
+  [[ -n "${glibc_version}" ]] || fail "Unable to determine required glibc version"
   local pkg_root="${BUILD_ROOT}/deb/root"
   stage_rootfs "${pkg_root}" "${binary_path}" "/lib/systemd/system"
   mkdir -p "${pkg_root}/DEBIAN"
@@ -19,6 +24,7 @@ Version: ${version}
 Section: net
 Priority: optional
 Architecture: ${arch}
+Depends: libc6 (>= ${glibc_version}), libgcc-s1, passwd, util-linux
 Maintainer: ${MAINTAINER}
 Description: ${DISPLAY_NAME}
  ${DESCRIPTION}
@@ -26,15 +32,7 @@ EOF
   cat > "${pkg_root}/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-mkdir -p /etc/localbro
-if [ ! -f /etc/localbro/broker.json ]; then
-    /usr/bin/localbro --init /etc/localbro/broker.json >/dev/null 2>&1 || true
-fi
-if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload || true
-    systemctl enable localbro.service || true
-    systemctl restart localbro.service || true
-fi
+/usr/lib/localbro/configure-service
 EOF
   cat > "${pkg_root}/DEBIAN/prerm" <<'EOF'
 #!/bin/sh
@@ -73,6 +71,7 @@ Summary:        ${DESCRIPTION}
 License:        ${LICENSE_NAME}
 URL:            ${URL}
 Source0:        %{name}-%{version}.tar.gz
+Requires(post): shadow-utils, util-linux
 BuildArch:      ${arch}
 
 %description
@@ -88,14 +87,7 @@ mkdir -p %{buildroot}
 cp -a usr %{buildroot}/
 
 %post
-mkdir -p /etc/localbro
-if [ ! -f /etc/localbro/broker.json ]; then
-    /usr/bin/localbro --init /etc/localbro/broker.json >/dev/null 2>&1 || true
-fi
-if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl enable --now localbro.service >/dev/null 2>&1 || true
-fi
+/usr/lib/localbro/configure-service
 
 %preun
 if [ \$1 -eq 0 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
@@ -107,7 +99,10 @@ fi
 /usr/share/applications/${APP_ID}.desktop
 /usr/share/icons/hicolor/256x256/apps/${APP_ID}.png
 /usr/share/${APP_ID}/${APP_ID}.service
-/usr/share/doc/${APP_ID}/LICENSE
+/usr/share/doc/${APP_ID}/LICENSE-MIT
+/usr/share/doc/${APP_ID}/LICENSE-APACHE
+/usr/share/doc/${APP_ID}/LICENSE-mqtt5-MIT
+/usr/lib/${APP_ID}/configure-service
 /usr/share/doc/${APP_ID}/THIRD_PARTY_NOTICES.txt
 /usr/lib/systemd/system/${APP_ID}.service
 EOF
@@ -140,14 +135,11 @@ build_arch_pkg() {
   stage_rootfs "${pkg_root}" "${binary_path}" "/usr/lib/systemd/system"
   cat > "${pkg_root}/.INSTALL" <<'EOF'
 post_install() {
-  mkdir -p /etc/localbro
-  if [ ! -f /etc/localbro/broker.json ]; then
-    /usr/bin/localbro --init /etc/localbro/broker.json >/dev/null 2>&1 || true
-  fi
-  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload || true
-    systemctl enable --now localbro.service || true
-  fi
+  /usr/lib/localbro/configure-service
+}
+
+post_upgrade() {
+  post_install
 }
 
 pre_remove() {
@@ -162,15 +154,17 @@ pkgbase = ${APP_ID}
 pkgver = ${version}-1
 pkgdesc = ${DESCRIPTION}
 url = ${URL}
-builddate = $(date +%s)
+builddate = ${SOURCE_DATE_EPOCH:-$(date +%s)}
 packager = ${MAINTAINER}
 size = $(du -sb "${pkg_root}" | awk '{print $1}')
 arch = ${package_arch}
 license = ${LICENSE_NAME}
+depend = shadow
+depend = util-linux
 EOF
   (
     cd "${pkg_root}"
-    fakeroot tar --sort=name --mtime='UTC 2026-03-29' --owner=0 --group=0 --numeric-owner \
+    fakeroot tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-$(date +%s)}" --owner=0 --group=0 --numeric-owner \
       -I 'zstd -19 -T0' -cf "${out_file}" .
   )
   log "Built ${out_file}"

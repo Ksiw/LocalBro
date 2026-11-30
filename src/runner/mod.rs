@@ -18,7 +18,7 @@ const MAX_LOG_LINES: usize = 300;
 pub struct BrokerController {
     runtime: tokio::runtime::Runtime,
     running_task: Option<JoinHandle<()>>,
-    shutdown_tx: Option<tokio::sync::broadcast::Sender<()>>,
+    stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     stats: Option<Arc<BrokerStats>>,
     logs: Arc<Mutex<(VecDeque<String>, usize)>>,
     last_error: Arc<Mutex<Option<String>>>,
@@ -31,7 +31,7 @@ impl BrokerController {
         Ok(Self {
             runtime,
             running_task: None,
-            shutdown_tx: None,
+            stop_tx: None,
             stats: None,
             logs: Arc::new(Mutex::new((VecDeque::with_capacity(MAX_LOG_LINES), 0))),
             last_error: Arc::new(Mutex::new(None)),
@@ -72,9 +72,11 @@ impl BrokerController {
         if let Some(handle) = &self.running_task {
             if handle.is_finished() {
                 if let Some(h) = self.running_task.take() {
-                    let _ = h.join();
+                    self.join_broker(h);
                 }
-                self.shutdown_tx = None;
+                if self.stop_tx.take().is_some() && self.last_error().is_none() {
+                    self.record_failure("MQTT-брокер неожиданно остановился");
+                }
                 self.stats = None;
                 return false;
             }
@@ -93,7 +95,10 @@ impl BrokerController {
 
     pub fn start(&mut self, config: BrokerConfig) -> Result<(), String> {
         if self.is_running() {
-            return Ok(());
+            if self.stop_tx.is_some() {
+                return Ok(());
+            }
+            self.stop();
         }
         if let Ok(mut err) = self.last_error.lock() {
             *err = None;
@@ -120,7 +125,8 @@ impl BrokerController {
             })?;
 
         self.stats = Some(stats);
-        self.shutdown_tx = Some(shutdown_tx);
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        self.stop_tx = Some(stop_tx);
         self.push_log(format!("Брокер запускается на [{bind_desc}]..."));
 
         let logs = Arc::clone(&self.logs);
@@ -128,11 +134,9 @@ impl BrokerController {
         let rt_handle = self.runtime.handle().clone();
         let handle = std::thread::spawn(move || {
             rt_handle.block_on(async move {
-                let ready_wait = async {
-                    while !*ready_rx.borrow() {
-                        if ready_rx.changed().await.is_err() {
-                            break;
-                        }
+                let stop_when_ready = async {
+                    if ready_rx.wait_for(|ready| *ready).await.is_err() {
+                        return;
                     }
                     if let Ok(mut guard) = logs.lock() {
                         if guard.0.len() >= MAX_LOG_LINES {
@@ -141,8 +145,16 @@ impl BrokerController {
                         guard.0.push_back(format!("Брокер готов и принимает подключения ({bind_desc})"));
                         guard.1 += 1;
                     }
+                    if stop_rx.await.is_ok() {
+                        let _ = shutdown_tx.send(());
+                    }
                 };
-                let ((), run_res) = tokio::join!(ready_wait, broker.run());
+                let run = broker.run();
+                tokio::pin!(run);
+                let run_res = tokio::select! {
+                    result = &mut run => result,
+                    () = stop_when_ready => run.await,
+                };
                 if let Err(err) = run_res {
                     let msg = format!("Брокер остановлен с ошибкой: {err}");
                     if let Ok(mut e) = last_error.lock() {
@@ -170,7 +182,7 @@ impl BrokerController {
     }
 
     pub fn stop_nonblocking(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
+        if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
         }
     }
@@ -178,15 +190,22 @@ impl BrokerController {
     pub fn stop(&mut self) {
         self.stop_nonblocking();
         if let Some(handle) = self.running_task.take() {
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
-            while !handle.is_finished() && std::time::Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if handle.is_finished() {
-                let _ = handle.join();
-            }
+            self.join_broker(handle);
         }
         self.stats = None;
+    }
+
+    fn join_broker(&self, handle: JoinHandle<()>) {
+        if handle.join().is_err() {
+            self.record_failure("Поток MQTT-брокера аварийно завершился");
+        }
+    }
+
+    fn record_failure(&self, message: &str) {
+        self.push_log(message);
+        if let Ok(mut error) = self.last_error.lock() {
+            *error = Some(message.to_string());
+        }
     }
 }
 
@@ -230,17 +249,40 @@ pub fn run_daemon_with_control(
     let _ctl_thread = spawn_unix_control_server(socket_path.clone(), Arc::clone(&shared))?;
 
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(async move {
+    let broker_failure = rt.block_on(async {
+        let broker_failed = async {
+            let mut interval = tokio::time::interval(Duration::from_millis(250));
+            loop {
+                interval.tick().await;
+                if let Ok(mut guard) = shared.try_lock() {
+                    if !guard.controller.is_running() {
+                        if let Some(error) = guard.controller.last_error() {
+                            break Some(error);
+                        }
+                    }
+                }
+            }
+        };
         tokio::select! {
-            _ = wait_for_stop(false) => {}
-            _ = shutdown.notified() => {}
+            _ = wait_for_stop(false) => None,
+            _ = shutdown.notified() => None,
+            error = broker_failed => error,
         }
     });
 
-    if let Ok(mut guard) = shared.lock() {
-        guard.controller.stop();
-    }
+    let result = shared
+        .lock()
+        .map_err(|_| "Не удалось получить состояние MQTT-брокера")
+        .map(|mut guard| {
+            guard.controller.is_running();
+            guard.controller.stop();
+            guard.controller.last_error()
+        });
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&socket_path);
+    if let Some(error) = broker_failure.or(result?) {
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -342,3 +384,7 @@ fn hide_console_window() {
         let _ = FreeConsole();
     }
 }
+
+
+#[cfg(test)]
+mod tests;

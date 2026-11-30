@@ -4,7 +4,7 @@ version = "0.7.13"
 edition = "2021"
 rust-version = "1.88"
 publish = false
-license-file = "LICENSE"
+license = "MIT OR Apache-2.0"
 description = "LocalBro — standalone high-performance MQTT 5.0 / 3.1.1 broker with TUI (by MQTT Control RS)"
 
 [[bin]]
@@ -24,6 +24,10 @@ rand = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security_Cryptography"] }
 
 [build-dependencies]
 embed-resource = "3.0.9"

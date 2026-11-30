@@ -5,8 +5,18 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=localbro
+StateDirectory=localbro
+StateDirectoryMode=0700
 RuntimeDirectory=localbro
-ExecStart=/usr/bin/localbro --headless --config /etc/localbro/broker.json --socket /run/localbro/localbro.sock
+RuntimeDirectoryMode=0700
+WorkingDirectory=/var/lib/localbro
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ExecStart=/usr/bin/localbro --headless --config /var/lib/localbro/broker.json --socket /run/localbro/localbro.sock
 Restart=on-failure
 RestartSec=3
 

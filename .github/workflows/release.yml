@@ -1,0 +1,119 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    # Ubuntu 24.04 ships Python 3.12 and the packaging and cross tools used here.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
+      - name: Install package tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 nsis rpm fakeroot zstd
+      - name: Verify version and build packages
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          TAG="v$VERSION"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+            echo "Release tag must match Cargo.toml ($TAG)" >&2
+            exit 1
+          fi
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          bash scripts/build_packages.sh all
+          python3 scripts/release_manifest.py dist "$GITHUB_REPOSITORY" "$TAG"
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Smoke test package contents
+        shell: bash
+        run: |
+          dpkg-deb -f dist/*_amd64.deb Architecture | grep -Fx amd64
+          dpkg-deb -f dist/*_arm64.deb Architecture | grep -Fx arm64
+          dpkg-deb -x dist/*_amd64.deb "$RUNNER_TEMP/localbro-deb"
+          "$RUNNER_TEMP/localbro-deb/usr/bin/localbro" --version
+          "$RUNNER_TEMP/localbro-deb/usr/bin/localbro" --init "$RUNNER_TEMP/broker.json"
+          "$RUNNER_TEMP/localbro-deb/usr/bin/localbro" --check "$RUNNER_TEMP/broker.json"
+          rpm -qp --qf '%{ARCH}\n' dist/*.rpm | grep -Fx x86_64
+          tar --zstd -tf dist/*.pkg.tar.zst > "$RUNNER_TEMP/arch-files"
+          grep -Fx ./usr/bin/localbro "$RUNNER_TEMP/arch-files"
+          file dist/*-setup.exe | grep -F PE32
+      - name: Install DEB and check service defaults
+        shell: bash
+        run: |
+          sudo dpkg -i dist/*_amd64.deb
+          test "$(sudo stat -c '%U:%a' /var/lib/localbro/broker.json)" = "localbro:600"
+          if systemctl is-active --quiet localbro.service; then
+            echo "A fresh package install must leave the service stopped" >&2
+            exit 1
+          fi
+          trap 'sudo systemctl stop localbro.service' EXIT
+          sudo systemctl start localbro.service
+          for attempt in {1..30}; do
+            if ss -ltnH 'sport = :1883' | awk '{print $4}' | grep -Fxq '127.0.0.1:1883'; then
+              test "$(sudo systemctl show localbro.service --property=User --value)" = "localbro"
+              sudo localbro ctl status
+              exit 0
+            fi
+            sleep 1
+          done
+          sudo journalctl -u localbro.service -n 40 --no-pager
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: localbro-release
+          path: dist/*
+          if-no-files-found: error
+
+  windows-installer:
+    needs: packages
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: localbro-release
+          path: dist
+      - name: Install and check the Windows binary
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist/*-setup.exe
+          $location = Join-Path $env:RUNNER_TEMP 'localbro-install'
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$location" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+          $binary = Join-Path $location 'localbro.exe'
+          & $binary --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed binary failed" }
+          $config = Join-Path $env:RUNNER_TEMP 'localbro-broker.json'
+          & $binary --init $config
+          if ($LASTEXITCODE -ne 0) { throw "Config initialization failed" }
+          & $binary --check $config
+          if ($LASTEXITCODE -ne 0) { throw "Config validation failed" }
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [packages, windows-installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: localbro-release
+          path: dist
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --latest

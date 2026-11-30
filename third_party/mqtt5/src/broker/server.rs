@@ -437,22 +437,10 @@ impl MqttBroker {
     )> {
         if let Some(ref ws_tls_config) = config.websocket_tls_config {
             if let Some(ref tls_config) = config.tls_config {
-                let cert_chain =
-                    TlsAcceptorConfig::load_cert_chain_from_file(&tls_config.cert_file).await?;
-                let private_key =
-                    TlsAcceptorConfig::load_private_key_from_file(&tls_config.key_file).await?;
-
-                let mut acceptor_config = TlsAcceptorConfig::new(cert_chain, private_key);
-
-                if let Some(ref ca_file) = tls_config.ca_file {
-                    let ca_certs = TlsAcceptorConfig::load_cert_chain_from_file(ca_file).await?;
-                    acceptor_config = acceptor_config.with_client_ca_certs(ca_certs);
-                }
-
-                acceptor_config =
-                    acceptor_config.with_require_client_cert(tls_config.require_client_cert);
-                acceptor_config = acceptor_config.with_alpn_protocols(vec![b"http/1.1".to_vec()]);
-                let acceptor = acceptor_config.build_acceptor()?;
+                let acceptor = TlsAcceptorConfig::from_broker_config(tls_config)
+                    .await?
+                    .with_alpn_protocols(vec![b"http/1.1".to_vec()])
+                    .build_acceptor()?;
 
                 let bind_result =
                     bind_tcp_addresses(&ws_tls_config.bind_addresses, "WebSocket TLS").await;
@@ -484,21 +472,9 @@ impl MqttBroker {
 
     async fn setup_tls(config: &BrokerConfig) -> Result<(Vec<TcpListener>, Option<TlsAcceptor>)> {
         if let Some(ref tls_config) = config.tls_config {
-            let cert_chain =
-                TlsAcceptorConfig::load_cert_chain_from_file(&tls_config.cert_file).await?;
-            let private_key =
-                TlsAcceptorConfig::load_private_key_from_file(&tls_config.key_file).await?;
-
-            let mut acceptor_config = TlsAcceptorConfig::new(cert_chain, private_key);
-
-            if let Some(ref ca_file) = tls_config.ca_file {
-                let ca_certs = TlsAcceptorConfig::load_cert_chain_from_file(ca_file).await?;
-                acceptor_config = acceptor_config.with_client_ca_certs(ca_certs);
-            }
-
-            acceptor_config =
-                acceptor_config.with_require_client_cert(tls_config.require_client_cert);
-            let acceptor = acceptor_config.build_acceptor()?;
+            let acceptor = TlsAcceptorConfig::from_broker_config(tls_config)
+                .await?
+                .build_acceptor()?;
 
             let bind_result = bind_tcp_addresses(&tls_config.bind_addresses, "TLS").await;
             if bind_result.is_empty() {

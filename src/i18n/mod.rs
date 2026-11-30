@@ -91,6 +91,8 @@ pub struct LangPack {
     pub on_label: String,
     pub off_label: String,
     pub err_bad_port: String,
+    #[serde(default = "default_bad_subscription_limit")]
+    pub err_bad_subscription_limit: String,
 
     pub row_start: String,
     pub row_start_running: String,
@@ -113,6 +115,8 @@ pub struct LangPack {
     pub row_wss_enabled: String,
     pub row_wss_port: String,
     pub row_require_auth: String,
+    #[serde(default = "default_subscription_limit_label")]
+    pub row_max_subscriptions_per_client: String,
     pub auth_required_val: String,
     pub auth_anonymous_val: String,
     pub row_persist_retained: String,
@@ -206,6 +210,14 @@ pub struct LangPack {
     pub picker_select_dir: String,
     pub picker_cancel: String,
     pub picker_hint: String,
+}
+
+fn default_bad_subscription_limit() -> String {
+    "Enter a whole number of 0 or more".into()
+}
+
+fn default_subscription_limit_label() -> String {
+    "Subscriptions/client (0 = ∞)".into()
 }
 
 impl Default for LangPack {

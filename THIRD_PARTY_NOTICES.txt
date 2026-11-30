@@ -112,7 +112,7 @@ CDLA-Permissive-2.0). Copyrights remain with their respective authors.
 - lru 0.12.5 — MIT (https://github.com/jeromefroe/lru-rs.git)
 - memchr 2.8.2 — Unlicense OR MIT (https://github.com/BurntSushi/memchr)
 - mio 1.2.1 — MIT (https://github.com/tokio-rs/mio)
-- mqtt5 0.33.0 — MIT OR Apache-2.0 (https://github.com/LabOverWire/mqtt-lib)
+- mqtt5 0.33.0 — distributed under its MIT option (https://github.com/LabOverWire/mqtt-lib/tree/v0.33.0). See LICENSE-mqtt5-MIT in packages or third_party/mqtt5/LICENSE-MIT in source.
 - mqtt5-protocol 0.14.0 — MIT OR Apache-2.0 (https://github.com/LabOverWire/mqtt-lib)
 - once_cell 1.21.4 — MIT OR Apache-2.0 (https://github.com/matklad/once_cell)
 - openssl-probe 0.2.1 — MIT OR Apache-2.0 (https://github.com/rustls/openssl-probe)

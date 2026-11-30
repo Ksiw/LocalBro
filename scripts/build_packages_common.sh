@@ -7,15 +7,18 @@ BIN_NAME="localbro"
 DISPLAY_NAME="LocalBro"
 DESCRIPTION="Fast standalone MQTT 5.0 / 3.1.1 broker with TUI (by MQTT Control RS)"
 MAINTAINER="Ksiw <stewhiki@gmail.com>"
-LICENSE_NAME="Freeware"
+LICENSE_NAME="MIT OR Apache-2.0"
 URL="https://t.me/mqtt_control_rs"
-BUILD_ROOT="${BUILD_ROOT:-/tmp/localbro-package-build}"
-OUT_DIR="${ROOT_DIR}/dist"
+BUILD_ROOT=""
+OUT_DIR="${OUT_DIR:-${ROOT_DIR}/dist}"
 DESKTOP_FILE="${ROOT_DIR}/packaging/linux/${APP_ID}.desktop"
 SERVICE_FILE="${ROOT_DIR}/packaging/linux/${APP_ID}.service"
 ICON_FILE="${ROOT_DIR}/icon.png"
 WINDOWS_ICON_FILE="${ROOT_DIR}/icon.ico"
-LICENSE_FILE="${ROOT_DIR}/LICENSE"
+LICENSE_MIT="${ROOT_DIR}/LICENSE-MIT"
+LICENSE_APACHE="${ROOT_DIR}/LICENSE-APACHE"
+MQTT5_LICENSE="${ROOT_DIR}/third_party/mqtt5/LICENSE-MIT"
+SERVICE_SETUP="${ROOT_DIR}/packaging/linux/configure-service.sh"
 NOTICES_FILE="${ROOT_DIR}/THIRD_PARTY_NOTICES.txt"
 LINUX_X86_64_TARGET="x86_64-unknown-linux-gnu"
 LINUX_ARM64_TARGET="aarch64-unknown-linux-gnu"
@@ -43,7 +46,7 @@ fail() {
 }
 
 cleanup() {
-  rm -rf "${BUILD_ROOT}"
+  if [[ -n "${BUILD_ROOT}" ]]; then rm -rf -- "${BUILD_ROOT}"; fi
 }
 
 need_cmd() {
@@ -75,13 +78,15 @@ require_packaging_assets() {
   [[ -f "${SERVICE_FILE}" ]] || fail "Missing systemd service file: ${SERVICE_FILE}"
   [[ -f "${ICON_FILE}" ]] || fail "Missing icon file: ${ICON_FILE}"
   [[ -f "${WINDOWS_ICON_FILE}" ]] || fail "Missing Windows icon file: ${WINDOWS_ICON_FILE}"
-  [[ -f "${LICENSE_FILE}" ]] || fail "Missing license file: ${LICENSE_FILE}"
+  [[ -f "${LICENSE_MIT}" && -f "${LICENSE_APACHE}" ]] || fail "Missing project licenses"
+  [[ -f "${MQTT5_LICENSE}" ]] || fail "Missing mqtt5 license: ${MQTT5_LICENSE}"
+  [[ -f "${SERVICE_SETUP}" ]] || fail "Missing service setup script: ${SERVICE_SETUP}"
   [[ -f "${NOTICES_FILE}" ]] || fail "Missing notices file: ${NOTICES_FILE}"
 }
 
 prepare_dirs() {
-  rm -rf "${BUILD_ROOT}"
-  mkdir -p "${BUILD_ROOT}" "${OUT_DIR}"
+  BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/localbro-package.XXXXXXXX")"
+  mkdir -p "${OUT_DIR}"
 }
 
 build_release_binary() {
@@ -94,9 +99,6 @@ build_release_binary() {
     "--remap-path-prefix=${HOME}/.rustup=/rustup-home"
     "--remap-path-prefix=${HOME}=${remap_home}"
   )
-  if [[ "${target_triple}" == x86_64-* ]]; then
-    rustflags+=("-C" "target-cpu=x86-64-v2")
-  fi
   local encoded_rustflags=""
   local flag
   for flag in "${rustflags[@]}"; do
@@ -140,7 +142,9 @@ stage_rootfs() {
   install -m 0644 "${DESKTOP_FILE}" "${root}/usr/share/applications/${APP_ID}.desktop"
   install -m 0644 "${ICON_FILE}" "${root}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
   install -m 0644 "${SERVICE_FILE}" "${root}/usr/share/${APP_ID}/${APP_ID}.service"
-  install -m 0644 "${LICENSE_FILE}" "${root}/usr/share/doc/${APP_ID}/LICENSE"
+  install -m 0644 "${LICENSE_MIT}" "${LICENSE_APACHE}" "${root}/usr/share/doc/${APP_ID}/"
+  install -m 0644 "${MQTT5_LICENSE}" "${root}/usr/share/doc/${APP_ID}/LICENSE-mqtt5-MIT"
+  install -Dm 0755 "${SERVICE_SETUP}" "${root}/usr/lib/${APP_ID}/configure-service"
   install -m 0644 "${NOTICES_FILE}" "${root}/usr/share/doc/${APP_ID}/THIRD_PARTY_NOTICES.txt"
   install -m 0644 "${SERVICE_FILE}" "${root}${systemd_dir}/${APP_ID}.service"
 }

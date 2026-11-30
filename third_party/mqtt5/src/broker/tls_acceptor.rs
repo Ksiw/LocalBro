@@ -49,6 +49,32 @@ impl TlsAcceptorConfig {
         }
     }
 
+    /// Loads the certificate, key and optional client CA for a broker TLS listener.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any TLS file cannot be read or parsed.
+    pub async fn from_broker_config(config: &super::config::TlsConfig) -> Result<Self> {
+        let cert_chain = Self::load_cert_chain_from_file(&config.cert_file).await
+            .map_err(|error| {
+                MqttError::Configuration(format!("{}: {error}", config.cert_file.display()))
+            })?;
+        let private_key = Self::load_private_key_from_file(&config.key_file).await
+            .map_err(|error| {
+                MqttError::Configuration(format!("{}: {error}", config.key_file.display()))
+            })?;
+        let mut acceptor = Self::new(cert_chain, private_key)
+            .with_require_client_cert(config.require_client_cert);
+        if let Some(ca_file) = &config.ca_file {
+            let certs = Self::load_cert_chain_from_file(ca_file).await
+                .map_err(|error| {
+                    MqttError::Configuration(format!("{}: {error}", ca_file.display()))
+                })?;
+            acceptor = acceptor.with_client_ca_certs(certs);
+        }
+        Ok(acceptor)
+    }
+
     /// Loads server certificate from PEM file
     ///
     /// # Errors

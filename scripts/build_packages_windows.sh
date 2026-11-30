@@ -17,20 +17,20 @@ build_windows_installer() {
   mkdir -p "${stage}"
   install -m 0755 "${binary_path}" "${stage}/${BIN_NAME}.exe"
   install -m 0644 "${WINDOWS_ICON_FILE}" "${stage}/${APP_ID}.ico"
-  install -m 0644 "${LICENSE_FILE}" "${stage}/LICENSE"
+  install -m 0644 "${LICENSE_MIT}" "${LICENSE_APACHE}" "${stage}/"
+  install -m 0644 "${MQTT5_LICENSE}" "${stage}/LICENSE-mqtt5-MIT"
   install -m 0644 "${NOTICES_FILE}" "${stage}/THIRD_PARTY_NOTICES.txt"
   local out_file="${OUT_DIR}/${APP_ID}-${version}-${package_arch}-setup.exe"
 
   cat > "${nsis_root}/${APP_ID}.nsi" <<EOF
 !include "MUI2.nsh"
+!include "x64.nsh"
 
-Target amd64-unicode
 Unicode True
 
 Name "${DISPLAY_NAME}"
 OutFile "${out_file}"
 InstallDir "\$PROGRAMFILES64\\${DISPLAY_NAME}"
-InstallDirRegKey HKLM "Software\\${DISPLAY_NAME}" "Install_Dir"
 RequestExecutionLevel admin
 
 !define MUI_ABORTWARNING
@@ -49,15 +49,30 @@ RequestExecutionLevel admin
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 
+Function .onInit
+  \${IfNot} \${RunningX64}
+    MessageBox MB_OK "LocalBro requires 64-bit Windows."
+    Abort
+  \${EndIf}
+  SetRegView 64
+  ReadRegStr \$0 HKLM "Software\\${DISPLAY_NAME}" "Install_Dir"
+  StrCmp "\$0" "" +2
+  StrCpy "\$INSTDIR" "\$0"
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+FunctionEnd
+
 Section "${DISPLAY_NAME}" SecMain
   SectionIn RO
   SetOutPath "\$INSTDIR"
   File "${stage}/${BIN_NAME}.exe"
   File "${stage}/${APP_ID}.ico"
-  File "${stage}/LICENSE"
+  File "${stage}/LICENSE-MIT"
+  File "${stage}/LICENSE-APACHE"
+  File "${stage}/LICENSE-mqtt5-MIT"
   File "${stage}/THIRD_PARTY_NOTICES.txt"
-  IfFileExists "\$INSTDIR\\broker.json" +2 0
-    nsExec::ExecToLog '"\$INSTDIR\\${BIN_NAME}.exe" --init "\$INSTDIR\\broker.json"'
   WriteUninstaller "\$INSTDIR\\uninstall.exe"
 
   WriteRegStr HKLM "Software\\${DISPLAY_NAME}" "Install_Dir" "\$INSTDIR"
@@ -72,18 +87,16 @@ Section "${DISPLAY_NAME}" SecMain
 
   SetShellVarContext all
   CreateDirectory "\$SMPROGRAMS\\${DISPLAY_NAME}"
-  CreateShortcut "\$SMPROGRAMS\\${DISPLAY_NAME}\\${DISPLAY_NAME}.lnk" "\$INSTDIR\\${BIN_NAME}.exe" '--config "\$INSTDIR\\broker.json"' "\$INSTDIR\\${APP_ID}.ico" 0
+  CreateShortcut "\$SMPROGRAMS\\${DISPLAY_NAME}\\${DISPLAY_NAME}.lnk" "\$INSTDIR\\${BIN_NAME}.exe" '--tui' "\$INSTDIR\\${APP_ID}.ico" 0
   CreateShortcut "\$SMPROGRAMS\\${DISPLAY_NAME}\\Uninstall ${DISPLAY_NAME}.lnk" "\$INSTDIR\\uninstall.exe"
-  CreateShortcut "\$DESKTOP\\${DISPLAY_NAME}.lnk" "\$INSTDIR\\${BIN_NAME}.exe" '--config "\$INSTDIR\\broker.json"' "\$INSTDIR\\${APP_ID}.ico" 0
+  CreateShortcut "\$DESKTOP\\${DISPLAY_NAME}.lnk" "\$INSTDIR\\${BIN_NAME}.exe" '--tui' "\$INSTDIR\\${APP_ID}.ico" 0
 SectionEnd
 
-Section "Автозапуск демона в фоне" SecAutostart
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${DISPLAY_NAME}" '"\$INSTDIR\\${BIN_NAME}.exe" --headless --config "\$INSTDIR\\broker.json"'
-  Exec '"\$INSTDIR\\${BIN_NAME}.exe" --headless --config "\$INSTDIR\\broker.json"'
+Section /o "Автозапуск демона в фоне" SecAutostart
+  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${DISPLAY_NAME}" '"\$INSTDIR\\${BIN_NAME}.exe" --headless'
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /IM ${BIN_NAME}.exe /F'
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${DISPLAY_NAME}"
 
   SetShellVarContext all
@@ -95,6 +108,9 @@ Section "Uninstall"
   Delete "\$INSTDIR\\${BIN_NAME}.exe"
   Delete "\$INSTDIR\\${APP_ID}.ico"
   Delete "\$INSTDIR\\LICENSE"
+  Delete "\$INSTDIR\\LICENSE-MIT"
+  Delete "\$INSTDIR\\LICENSE-APACHE"
+  Delete "\$INSTDIR\\LICENSE-mqtt5-MIT"
   Delete "\$INSTDIR\\THIRD_PARTY_NOTICES.txt"
   Delete "\$INSTDIR\\uninstall.exe"
   RMDir "\$INSTDIR"
