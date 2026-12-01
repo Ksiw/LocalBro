@@ -24,7 +24,7 @@ fn replaces_stale_token_and_requires_it_for_control() {
     assert!(bind_control(addr).is_err());
 
     let state = Mutex::new(DaemonSharedState {
-        controller: BrokerController::new().expect("controller"),
+        controller: BrokerController::new(&crate::i18n::LangPack::default()).expect("controller"),
         settings: StandaloneBrokerConfig::default(),
         settings_rev: 1,
         lang: LangPack::en(),
@@ -40,11 +40,12 @@ fn replaces_stale_token_and_requires_it_for_control() {
         }
     });
 
-    let rejected = send_request(addr, "old plaintext token", &CtlRequest::Shutdown)
+    let text = crate::i18n::ConsoleText::default();
+    let rejected = send_request(addr, "old plaintext token", &CtlRequest::Shutdown, &text)
         .expect("receive rejection");
-    let accepted = send_request(addr, &persisted, &CtlRequest::Ping).expect("receive pong");
+    let accepted = send_request(addr, &persisted, &CtlRequest::Ping, &text).expect("receive pong");
     server.join().expect("join test server");
     fs::remove_dir_all(dir).expect("remove test directory");
-    assert!(matches!(rejected, CtlResponse::Err(message) if message == "invalid control token"));
+    assert!(matches!(rejected, CtlResponse::Err(message) if message == text.control_invalid_token));
     assert!(matches!(accepted, CtlResponse::Pong));
 }

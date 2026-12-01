@@ -66,9 +66,17 @@ impl FilePickerState {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let is_dir = path.is_dir();
                 if is_dir {
-                    dirs.push(PickerEntry { name, path, is_dir: true });
+                    dirs.push(PickerEntry {
+                        name,
+                        path,
+                        is_dir: true,
+                    });
                 } else if !self.dir_only {
-                    files.push(PickerEntry { name, path, is_dir: false });
+                    files.push(PickerEntry {
+                        name,
+                        path,
+                        is_dir: false,
+                    });
                 }
             }
         }
@@ -90,7 +98,11 @@ impl FilePickerState {
     }
 }
 
-pub(super) fn handle_picker_key(code: KeyCode, state: &mut TuiState) {
+pub(super) fn handle_picker_key(
+    code: KeyCode,
+    state: &mut TuiState,
+    backend: &crate::tui::BrokerBackend,
+) {
     let Some(mut picker) = state.file_picker.take() else {
         return;
     };
@@ -109,7 +121,7 @@ pub(super) fn handle_picker_key(code: KeyCode, state: &mut TuiState) {
         }
         KeyCode::Char(' ') if picker.dir_only => {
             let chosen = picker.current_dir.display().to_string();
-            crate::tui::apply_path_choice(state, picker.target, chosen);
+            crate::tui::apply_path_choice(state, backend, picker.target, chosen);
             return;
         }
         KeyCode::Enter => {
@@ -119,12 +131,12 @@ pub(super) fn handle_picker_key(code: KeyCode, state: &mut TuiState) {
                     picker.reload();
                 } else {
                     let chosen = entry.path.display().to_string();
-                    crate::tui::apply_path_choice(state, picker.target, chosen);
+                    crate::tui::apply_path_choice(state, backend, picker.target, chosen);
                     return;
                 }
             } else if picker.dir_only {
                 let chosen = picker.current_dir.display().to_string();
-                crate::tui::apply_path_choice(state, picker.target, chosen);
+                crate::tui::apply_path_choice(state, backend, picker.target, chosen);
                 return;
             }
         }
@@ -133,7 +145,11 @@ pub(super) fn handle_picker_key(code: KeyCode, state: &mut TuiState) {
     state.file_picker = Some(picker);
 }
 
-pub(super) fn activate_picker_entry(state: &mut TuiState, idx: usize) {
+pub(super) fn activate_picker_entry(
+    state: &mut TuiState,
+    backend: &crate::tui::BrokerBackend,
+    idx: usize,
+) {
     let Some(mut picker) = state.file_picker.take() else {
         return;
     };
@@ -144,7 +160,7 @@ pub(super) fn activate_picker_entry(state: &mut TuiState, idx: usize) {
             state.file_picker = Some(picker);
         } else {
             let chosen = entry.path.display().to_string();
-            crate::tui::apply_path_choice(state, picker.target, chosen);
+            crate::tui::apply_path_choice(state, backend, picker.target, chosen);
         }
     } else {
         state.file_picker = Some(picker);
@@ -188,7 +204,11 @@ pub(super) fn draw_file_picker_modal(f: &mut Frame, state: &mut TuiState, area: 
         ])
         .split(popup_area);
 
-    let dir_line = format!(" {}: {}", state.lang.picker_folder, picker.current_dir.display());
+    let dir_line = format!(
+        " {}: {}",
+        state.lang.picker_folder,
+        picker.current_dir.display()
+    );
     f.render_widget(
         Paragraph::new(dir_line).style(Style::default().fg(THEME.highlight)),
         inner[0],
@@ -219,11 +239,17 @@ pub(super) fn draw_file_picker_modal(f: &mut Frame, state: &mut TuiState, area: 
             } else {
                 Style::default().fg(THEME.text_main)
             };
-            ListItem::new(Line::from(Span::styled(format!("{prefix}{icon}{}", entry.name), style)))
+            ListItem::new(Line::from(Span::styled(
+                format!("{prefix}{icon}{}", entry.name),
+                style,
+            )))
         })
         .collect();
 
-    f.render_widget(List::new(items).style(Style::default().bg(THEME.bg)), inner[1]);
+    f.render_widget(
+        List::new(items).style(Style::default().bg(THEME.bg)),
+        inner[1],
+    );
 
     let dir_only = picker.dir_only;
     let vis_count = max_vis.min(total.saturating_sub(offset));
@@ -251,7 +277,11 @@ pub(super) fn draw_file_picker_modal(f: &mut Frame, state: &mut TuiState, area: 
             MouseAction::PickerConfirmDir,
         );
     }
-    let cancel_x = if dir_only { inner[2].x + select_w + 2 } else { inner[2].x };
+    let cancel_x = if dir_only {
+        inner[2].x + select_w + 2
+    } else {
+        inner[2].x
+    };
     spans.push(Span::styled(
         cancel_btn,
         Style::default().fg(THEME.text_light).bg(THEME.bg),

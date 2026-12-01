@@ -261,25 +261,33 @@ pub enum LoadedConfig {
 }
 
 /// Loads either a standalone JSON config or a raw `mqtt5::BrokerConfig`.
-pub fn load_config_file(path: &Path) -> Result<LoadedConfig, String> {
+pub fn load_config_file(
+    path: &Path,
+    text: &crate::i18n::ConsoleText,
+) -> Result<LoadedConfig, String> {
     let raw = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read config {}: {e}", path.display()))?;
-    let val: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
+        .map_err(|e| text.file_error(&text.file_read_failed, path, &e))?;
+    let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
+        text.diagnostic(
+            &crate::i18n::message(&text.invalid_json, &path.to_string_lossy()),
+            e,
+        )
+    })?;
 
     // A raw mqtt5::broker::BrokerConfig is also accepted (for example from mqtt_control_rs --managed).
     if val.get("bind_addresses").is_some() {
-        let cfg: BrokerConfig = serde_json::from_value(val)
-            .map_err(|e| format!("Invalid BrokerConfig: {e}"))?;
+        let cfg: BrokerConfig =
+            serde_json::from_value(val).map_err(|e| text.diagnostic(&text.config_invalid, e))?;
         return Ok(LoadedConfig::RawMqtt5(Box::new(cfg)));
     }
 
-    let mut settings: StandaloneBrokerConfig = serde_json::from_value(val)
-        .map_err(|e| format!("Invalid StandaloneBrokerConfig: {e}"))?;
+    let mut settings: StandaloneBrokerConfig =
+        serde_json::from_value(val).map_err(|e| text.diagnostic(&text.config_invalid, e))?;
     for user in &mut settings.users {
         if user.password_hash.trim().is_empty() && !user.password.trim().is_empty() {
             let plain = user.password.clone();
-            user.set_password(&plain)?;
+            user.set_password(&plain)
+                .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?;
         }
     }
     Ok(LoadedConfig::Standalone {
@@ -289,33 +297,40 @@ pub fn load_config_file(path: &Path) -> Result<LoadedConfig, String> {
 }
 
 /// Persists a [`StandaloneBrokerConfig`] as pretty-printed JSON.
-pub fn save_standalone_config(path: &Path, settings: &StandaloneBrokerConfig) -> Result<(), String> {
+pub fn save_standalone_config(
+    path: &Path,
+    settings: &StandaloneBrokerConfig,
+    text: &crate::i18n::ConsoleText,
+) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings)
-        .map_err(|e| format!("Failed to serialize config: {e}"))?;
+        .map_err(|e| text.diagnostic(&text.file_encode_failed, e))?;
     files::write_private_file(path, json.as_bytes())
-        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+        .map_err(|e| text.file_error(&text.file_write_failed, path, &e))
 }
 
 /// Validates [`StandaloneBrokerConfig`] fields (ports, TLS paths, bridge settings).
-pub fn validate_settings(settings: &StandaloneBrokerConfig) -> Result<(), String> {
+fn validate_settings(
+    settings: &StandaloneBrokerConfig,
+    text: &crate::i18n::ConsoleText,
+) -> Result<(), String> {
     if settings.mqtt_port == 0 {
-        return Err("The MQTT port must not be 0".to_string());
+        return Err(text.mqtt_port_zero.clone());
     }
     if settings.websocket_enabled && settings.websocket_port == 0 {
-        return Err("The WebSocket port must not be 0".to_string());
+        return Err(text.ws_port_zero.clone());
     }
     if settings.websocket_enabled && settings.websocket_port == settings.mqtt_port {
-        return Err("The MQTT and WebSocket ports must be different".to_string());
+        return Err(text.port_conflict.clone());
     }
     if settings.tls.enabled {
         if settings.tls.port == 0 {
-            return Err("The TLS port must not be 0".to_string());
+            return Err(text.tls_port_zero.clone());
         }
         if settings.tls.certfile.trim().is_empty() || settings.tls.keyfile.trim().is_empty() {
-            return Err("TLS requires both certfile and keyfile".to_string());
+            return Err(text.tls_needs_keys.clone());
         }
         if settings.tls.verify_peer && settings.tls.cacertfile.trim().is_empty() {
-            return Err("verify_peer requires cacertfile".to_string());
+            return Err(text.tls_needs_ca.clone());
         }
     }
     if settings.require_auth
@@ -324,10 +339,7 @@ pub fn validate_settings(settings: &StandaloneBrokerConfig) -> Result<(), String
             .iter()
             .any(|u| u.enabled && !u.username.trim().is_empty() && u.has_password())
     {
-        return Err(
-            "Authentication requires at least one enabled user with a password"
-                .to_string(),
-        );
+        return Err(text.auth_needs_user.clone());
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 use crate::broker::auth::{
     AllowAllAuthProvider, AuthProvider, AuthRateLimiter, RateLimitedAuthProvider,
 };
-use crate::broker::binding::{bind_tcp_addresses, format_binding_error};
+use crate::broker::binding::{bind_tcp_addresses, format_binding_error, BindReporter};
 use crate::broker::bridge::BridgeManager;
 use crate::broker::client_handler::ClientHandler;
 use crate::broker::config::{BrokerConfig, StorageBackend as StorageBackendType};
@@ -297,9 +297,24 @@ impl MqttBroker {
     ///
     /// Returns an error if configuration is invalid or binding fails
     pub async fn with_config(config: BrokerConfig) -> Result<Self> {
+        Self::with_config_reporting_bind_failures(config, |_, _, _, _| {}).await
+    }
+
+    /// Reports binding failures while their original I/O errors are still available.
+    ///
+    /// The last callback argument is true when the failure prevents startup.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if configuration is invalid or all MQTT TCP bindings fail.
+    pub async fn with_config_reporting_bind_failures(
+        config: BrokerConfig,
+        mut report: impl FnMut(&str, std::net::SocketAddr, &std::io::Error, bool) + Send,
+    ) -> Result<Self> {
         config.validate()?;
 
         let bind_result = bind_tcp_addresses(&config.bind_addresses, "TCP").await;
+        bind_result.report_failures("TCP", bind_result.is_empty(), &mut report);
         if bind_result.is_empty() {
             let error_msg =
                 format_binding_error("TCP", &bind_result.failures, &config.bind_addresses);
@@ -309,10 +324,10 @@ impl MqttBroker {
         let listeners = bind_result.successful;
 
         #[cfg(feature = "transport-websocket")]
-        let (ws_listeners, ws_config) = Self::setup_websocket(&config).await?;
+        let (ws_listeners, ws_config) = Self::setup_websocket(&config, &mut report).await?;
         #[cfg(feature = "transport-websocket")]
         let (ws_tls_listeners, ws_tls_config, ws_tls_acceptor) =
-            Self::setup_websocket_tls(&config).await?;
+            Self::setup_websocket_tls(&config, &mut report).await?;
         #[cfg(not(feature = "transport-websocket"))]
         if config.websocket_config.is_some() || config.websocket_tls_config.is_some() {
             return Err(MqttError::Configuration(
@@ -320,7 +335,7 @@ impl MqttBroker {
                     .to_string(),
             ));
         }
-        let (tls_listeners, tls_acceptor) = Self::setup_tls(&config).await?;
+        let (tls_listeners, tls_acceptor) = Self::setup_tls(&config, &mut report).await?;
         #[cfg(feature = "transport-quic")]
         let quic_endpoints = Self::setup_quic(&config).await?;
         #[cfg(not(feature = "transport-quic"))]
@@ -332,10 +347,10 @@ impl MqttBroker {
         }
         #[cfg(feature = "transport-quic")]
         let (cluster_listeners, cluster_tls_acceptor, cluster_quic_endpoints) =
-            Self::setup_cluster_listener(&config).await?;
+            Self::setup_cluster_listener(&config, &mut report).await?;
         #[cfg(not(feature = "transport-quic"))]
         let (cluster_listeners, cluster_tls_acceptor) =
-            Self::setup_cluster_listener(&config).await?;
+            Self::setup_cluster_listener(&config, &mut report).await?;
 
         let storage = if config.storage_config.enable_persistence {
             Some(Self::create_storage_backend(&config.storage_config).await?)
@@ -405,9 +420,11 @@ impl MqttBroker {
     #[cfg(feature = "transport-websocket")]
     async fn setup_websocket(
         config: &BrokerConfig,
+        report: &mut BindReporter<'_>,
     ) -> Result<(Vec<TcpListener>, Option<WebSocketServerConfig>)> {
         if let Some(ref ws_config) = config.websocket_config {
             let bind_result = bind_tcp_addresses(&ws_config.bind_addresses, "WebSocket").await;
+            bind_result.report_failures("WebSocket", false, report);
             if bind_result.is_empty() {
                 let error_msg = format_binding_error(
                     "WebSocket",
@@ -430,6 +447,7 @@ impl MqttBroker {
     #[cfg(feature = "transport-websocket")]
     async fn setup_websocket_tls(
         config: &BrokerConfig,
+        report: &mut BindReporter<'_>,
     ) -> Result<(
         Vec<TcpListener>,
         Option<WebSocketServerConfig>,
@@ -444,6 +462,7 @@ impl MqttBroker {
 
                 let bind_result =
                     bind_tcp_addresses(&ws_tls_config.bind_addresses, "WebSocket TLS").await;
+                bind_result.report_failures("WebSocket TLS", false, report);
                 if bind_result.is_empty() {
                     let error_msg = format_binding_error(
                         "WebSocket TLS",
@@ -470,13 +489,17 @@ impl MqttBroker {
         }
     }
 
-    async fn setup_tls(config: &BrokerConfig) -> Result<(Vec<TcpListener>, Option<TlsAcceptor>)> {
+    async fn setup_tls(
+        config: &BrokerConfig,
+        report: &mut BindReporter<'_>,
+    ) -> Result<(Vec<TcpListener>, Option<TlsAcceptor>)> {
         if let Some(ref tls_config) = config.tls_config {
             let acceptor = TlsAcceptorConfig::from_broker_config(tls_config)
                 .await?
                 .build_acceptor()?;
 
             let bind_result = bind_tcp_addresses(&tls_config.bind_addresses, "TLS").await;
+            bind_result.report_failures("TLS", false, report);
             if bind_result.is_empty() {
                 let error_msg =
                     format_binding_error("TLS", &bind_result.failures, &tls_config.bind_addresses);
@@ -539,6 +562,7 @@ impl MqttBroker {
     #[cfg(feature = "transport-quic")]
     async fn setup_cluster_listener(
         config: &BrokerConfig,
+        report: &mut BindReporter<'_>,
     ) -> Result<(Vec<TcpListener>, Option<TlsAcceptor>, Vec<Endpoint>)> {
         if let Some(ref cluster_config) = config.cluster_listener_config {
             if let Err(e) = cluster_config.validate() {
@@ -587,6 +611,7 @@ impl MqttBroker {
             }
 
             let bind_result = bind_tcp_addresses(&cluster_config.bind_addresses, "Cluster").await;
+            bind_result.report_failures("Cluster", false, report);
             if bind_result.is_empty() {
                 let error_msg = format_binding_error(
                     "Cluster",
@@ -628,6 +653,7 @@ impl MqttBroker {
     #[cfg(not(feature = "transport-quic"))]
     async fn setup_cluster_listener(
         config: &BrokerConfig,
+        report: &mut BindReporter<'_>,
     ) -> Result<(Vec<TcpListener>, Option<TlsAcceptor>)> {
         if let Some(ref cluster_config) = config.cluster_listener_config {
             if let Err(e) = cluster_config.validate() {
@@ -642,6 +668,7 @@ impl MqttBroker {
             }
 
             let bind_result = bind_tcp_addresses(&cluster_config.bind_addresses, "Cluster").await;
+            bind_result.report_failures("Cluster", false, report);
             if bind_result.is_empty() {
                 let error_msg = format_binding_error(
                     "Cluster",

@@ -13,7 +13,10 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use config::{load_config_file, save_standalone_config, LoadedConfig, StandaloneBrokerConfig};
-use daemon_ctl::{default_socket_path, find_live_socket, send_request_unix, CtlRequest, CtlResponse};
+use daemon_ctl::{
+    default_socket_path, require_live_socket, send_request_unix, CtlRequest, CtlResponse,
+};
+use i18n::{message, LangPack};
 use runner::{run_daemon_with_control, run_headless};
 
 const DEFAULT_CONFIG_NAME: &str = "broker.json";
@@ -21,42 +24,33 @@ const DEFAULT_CONFIG_NAME: &str = "broker.json";
 fn default_config_path() -> PathBuf {
     #[cfg(windows)]
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("LocalBro").join(DEFAULT_CONFIG_NAME);
+        return PathBuf::from(local_app_data)
+            .join("LocalBro")
+            .join(DEFAULT_CONFIG_NAME);
     }
     PathBuf::from(DEFAULT_CONFIG_NAME)
 }
 
-
-fn print_help() {
-    println!(
-        "LocalBro (localbro) v{} — a fast standalone MQTT 5.0 / 3.1.1 broker with a TUI (by MQTT Control RS)
-
-Usage:
-  localbro [OPTIONS] [CONFIG_PATH]
-  localbro ctl [--socket <PATH>] [--json] <COMMAND... | ->
-
-Options:
-  --config <PATH>      Path to the JSON config (default: ./broker.json on Unix)
-  --tui                Run the TUI (connect to or manage the daemon)
-  --attach             Attach the TUI to a running daemon
-  --socket <PATH>      Path to the daemon control socket
-  --headless           Run the daemon without the TUI (with a control socket)
-  --managed            Managed mode for launching from mqtt_control_rs
-  ctl <CMD... | ->     Run a command in the daemon (- reads stdin)
-  --json               Print ctl responses as JSON
-  --init [PATH]        Create a default config and exit
-  --check [PATH]       Check the config and exit
-  --lang <CODE|FILE>   TUI/daemon language (en, ru, zh, es, de, fr) or JSON file
-  --export-lang <PATH> Export a language pack to JSON and exit
-  -h, --help           Show help
-  -V, --version     Show version
-
-Subscriptions per client:
-  localbro ctl get max_subscriptions_per_client
-  localbro ctl set max_subscriptions_per_client 512
-  0 means unlimited. Use ctl save to store the limit and ctl restart to apply it.",
-        env!("CARGO_PKG_VERSION")
-    );
+fn cli_language(explicit: Option<&str>, config: Option<&Path>) -> Result<LangPack, String> {
+    let path = config
+        .map(Path::to_path_buf)
+        .unwrap_or_else(default_config_path);
+    #[derive(serde::Deserialize)]
+    struct LanguageSetting {
+        language: Option<String>,
+    }
+    let spec = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|json| serde_json::from_str::<LanguageSetting>(&json).ok())
+        .and_then(|setting| setting.language);
+    let configured = spec
+        .as_deref()
+        .and_then(|value| LangPack::load(value).ok())
+        .unwrap_or_default();
+    match explicit {
+        Some(spec) => LangPack::load_for(spec, &configured.console_text),
+        None => Ok(configured),
+    }
 }
 
 enum Mode {
@@ -66,7 +60,21 @@ enum Mode {
     Managed,
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init()
+        .ok();
+
     let mut args = std::env::args().skip(1).peekable();
     let mut config_path: Option<PathBuf> = None;
     let mut mode = Mode::Auto;
@@ -78,13 +86,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut export_lang_path: Option<PathBuf> = None;
     let mut ctl_mode = false;
     let mut ctl_json = false;
+    let mut help = false;
+    let mut version = false;
     let mut ctl_args: Vec<String> = Vec::new();
 
     while let Some(arg) = args.next() {
+        let missing_value = |option: &str| {
+            let lang =
+                cli_language(lang_override.as_deref(), config_path.as_deref()).unwrap_or_default();
+            message(&lang.console_text.missing_value, option)
+        };
         if ctl_mode {
             match arg.as_str() {
                 "--socket" => {
-                    let p = args.next().ok_or("--socket requires a path")?;
+                    let p = args.next().ok_or_else(|| missing_value("--socket"))?;
                     socket_path = Some(PathBuf::from(p));
                 }
                 "--json" => ctl_json = true,
@@ -93,18 +108,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             continue;
         }
         match arg.as_str() {
-            "-h" | "--help" => {
-                print_help();
-                return Ok(());
-            }
-            "-V" | "--version" => {
-                println!("LocalBro (localbro) {} (by MQTT Control RS)", env!("CARGO_PKG_VERSION"));
-                return Ok(());
-            }
+            "-h" | "--help" => help = true,
+            "-V" | "--version" => version = true,
             "ctl" | "--ctl" => ctl_mode = true,
             "--json" => ctl_json = true,
             "--config" | "-c" => {
-                let p = args.next().ok_or("--config requires a path")?;
+                let p = args.next().ok_or_else(|| missing_value("--config"))?;
                 config_path = Some(PathBuf::from(p));
             }
             "--tui" => mode = Mode::Tui,
@@ -113,17 +122,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 attach_mode = true;
             }
             "--socket" => {
-                let p = args.next().ok_or("--socket requires a path")?;
+                let p = args.next().ok_or_else(|| missing_value("--socket"))?;
                 socket_path = Some(PathBuf::from(p));
             }
             "--headless" => mode = Mode::Headless,
             "--managed" => mode = Mode::Managed,
             "--lang" => {
-                let l = args.next().ok_or("--lang requires a language code or JSON path")?;
+                let l = args.next().ok_or_else(|| missing_value("--lang"))?;
                 lang_override = Some(l);
             }
             "--export-lang" => {
-                let p = args.next().ok_or("--export-lang requires a path")?;
+                let p = args.next().ok_or_else(|| missing_value("--export-lang"))?;
                 export_lang_path = Some(PathBuf::from(p));
             }
             "--init" => {
@@ -149,22 +158,48 @@ fn main() -> Result<(), Box<dyn Error>> {
             other if !other.starts_with('-') && config_path.is_none() => {
                 config_path = Some(PathBuf::from(other));
             }
-            other => return Err(format!("Unknown argument: {other}").into()),
+            other => {
+                let lang = cli_language(lang_override.as_deref(), config_path.as_deref())
+                    .unwrap_or_default();
+                return Err(message(&lang.console_text.unknown_argument, other).into());
+            }
         }
     }
 
+    let lang = cli_language(lang_override.as_deref(), config_path.as_deref())?;
+    let text = &lang.console_text;
+    if help {
+        println!(
+            "LocalBro (localbro) v{} — {}",
+            env!("CARGO_PKG_VERSION"),
+            text.cli_help
+        );
+        return Ok(());
+    }
+    if version {
+        println!(
+            "LocalBro (localbro) {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            text.version_credit
+        );
+        return Ok(());
+    }
     if let Some(path) = export_lang_path {
-        let pack = i18n::LangPack::load(lang_override.as_deref().unwrap_or("en"))?;
-        pack.export(&path)?;
-        println!("Language pack saved: {}", path.display());
+        lang.export(&path)
+            .map_err(|e| message(&text.language_failed, &e))?;
+        println!("{}", message(&text.language_saved, &path.to_string_lossy()));
         return Ok(());
     }
 
     if init_mode {
         let target = config_path.unwrap_or_else(default_config_path);
         let default_cfg = StandaloneBrokerConfig::default();
-        save_standalone_config(&target, &default_cfg)?;
-        println!("Broker config created: {}", target.display());
+        save_standalone_config(&target, &default_cfg, text)
+            .map_err(|e| message(&text.configuration_failed, &e))?;
+        println!(
+            "{}",
+            message(&text.config_created, &target.to_string_lossy())
+        );
         return Ok(());
     }
 
@@ -179,18 +214,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     let socket_path = socket_path.unwrap_or_else(default_socket_path);
 
     if ctl_mode {
-        return run_ctl(&socket_path, &ctl_args, ctl_json);
+        return run_ctl(&socket_path, &ctl_args, ctl_json, &lang);
     }
 
     if check_mode {
-        match load_config_file(&resolved_path)? {
-            LoadedConfig::Standalone { settings, .. } => config::check_standalone_config(&settings)?,
-            LoadedConfig::RawMqtt5(cfg) => {
-                cfg.validate()?;
-                config::check_tls_config(&cfg)?;
+        let check = || -> Result<(), Box<dyn Error>> {
+            match load_config_file(&resolved_path, text)
+                .map_err(|e| message(&text.configuration_failed, &e))?
+            {
+                LoadedConfig::Standalone { settings, .. } => {
+                    config::check_standalone_config(&settings, text)?
+                }
+                LoadedConfig::RawMqtt5(cfg) => {
+                    cfg.validate()
+                        .map_err(|error| text.mqtt_error(&error).to_string())?;
+                    config::check_tls_config(&cfg, text)?;
+                }
             }
-        }
-        println!("Config is valid: {}", resolved_path.display());
+            Ok(())
+        };
+        check().map_err(|e| message(&text.configuration_failed, &e.to_string()))?;
+        println!(
+            "{}",
+            message(&text.config_valid, &resolved_path.to_string_lossy())
+        );
         return Ok(());
     }
 
@@ -202,40 +249,43 @@ fn main() -> Result<(), Box<dyn Error>> {
     let managed = matches!(mode, Mode::Managed);
 
     if !use_tui {
-        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-            .try_init()
-            .ok();
         if managed {
-            let mqtt5_cfg = match load_config_file(&resolved_path)? {
+            let mqtt5_cfg = match load_config_file(&resolved_path, text)
+                .map_err(|e| message(&text.configuration_failed, &e))?
+            {
                 LoadedConfig::Standalone { settings, .. } => {
-                    config::build_mqtt5_config(&settings, &runtime_dir)?
+                    config::build_mqtt5_config(&settings, &runtime_dir, text)
+                        .map_err(|error| message(&text.configuration_failed, &error))?
                 }
                 LoadedConfig::RawMqtt5(cfg) => *cfg,
             };
-            return run_headless(mqtt5_cfg, true);
+            return run_headless(mqtt5_cfg, true, &lang);
         }
         let mut settings = if resolved_path.exists() {
-            match load_config_file(&resolved_path)? {
+            match load_config_file(&resolved_path, text)
+                .map_err(|e| message(&text.configuration_failed, &e))?
+            {
                 LoadedConfig::Standalone { settings, .. } => *settings,
-                LoadedConfig::RawMqtt5(cfg) => return run_headless(*cfg, false),
+                LoadedConfig::RawMqtt5(cfg) => return run_headless(*cfg, false, &lang),
             }
         } else {
             StandaloneBrokerConfig::default()
         };
         if let Some(language) = lang_override {
-            i18n::LangPack::load(&language)?;
             settings.language = language;
         }
-        return run_daemon_with_control(settings, resolved_path, runtime_dir, socket_path);
+        return run_daemon_with_control(settings, resolved_path, runtime_dir, socket_path, lang);
     }
 
     let (mut settings, save_path) = if resolved_path.exists() {
-        match load_config_file(&resolved_path)? {
+        match load_config_file(&resolved_path, text)
+            .map_err(|e| message(&text.configuration_failed, &e))?
+        {
             LoadedConfig::Standalone { settings, path } => {
                 (*settings, path.unwrap_or(resolved_path))
             }
             LoadedConfig::RawMqtt5(cfg) if !attach_mode => {
-                return run_headless(*cfg, false);
+                return run_headless(*cfg, false, &lang);
             }
             LoadedConfig::RawMqtt5(_) => (StandaloneBrokerConfig::default(), resolved_path),
         }
@@ -243,19 +293,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         (StandaloneBrokerConfig::default(), resolved_path)
     };
 
+    let explicit_language = lang_override.is_some();
     if let Some(language) = lang_override {
         settings.language = language;
     }
-    let lang = i18n::LangPack::load(&settings.language)?;
-    let autostart = settings.auto_start;
     tui::run_tui(
         settings,
         save_path,
         runtime_dir,
         socket_path,
         lang,
-        autostart,
         attach_mode,
+        explicit_language,
     )
 }
 
@@ -263,17 +312,13 @@ fn run_ctl(
     preferred_sock: &Path,
     ctl_args: &[String],
     json_out: bool,
+    lang: &LangPack,
 ) -> Result<(), Box<dyn Error>> {
-    let sock = find_live_socket(preferred_sock).ok_or_else(|| {
-        format!(
-            "LocalBro daemon not found (checked {} and /run/localbro/localbro.sock)",
-            preferred_sock.display()
-        )
-    })?;
+    let text = &lang.console_text;
+    let sock = require_live_socket(preferred_sock, text)?;
 
     let send_one = |cmd: &str| -> Result<bool, Box<dyn Error>> {
-        let resp = send_request_unix(&sock, &CtlRequest::Exec(cmd.to_string()))
-            .map_err(std::io::Error::other)?;
+        let resp = send_request_unix(&sock, &CtlRequest::Exec(cmd.to_string()), text)?;
         match resp {
             CtlResponse::Exec { ok, lines } => {
                 if json_out {
@@ -288,7 +333,7 @@ fn run_ctl(
                 Ok(ok)
             }
             CtlResponse::Err(e) => Err(e.into()),
-            _ => Err("Unexpected response from the daemon".into()),
+            _ => Err(text.unexpected_response.clone().into()),
         }
     };
 
@@ -311,7 +356,7 @@ fn run_ctl(
     let cmd = ctl_args.join(" ");
     let ok = send_one(&cmd)?;
     if !ok {
-        return Err("Command failed".into());
+        return Err(text.command_failed.clone().into());
     }
     Ok(())
 }
@@ -324,7 +369,8 @@ mod tests {
     fn default_standalone_config_builds_valid_mqtt5_config() {
         let dir = std::env::temp_dir().join("mqtt_control_broker_test_default");
         let cfg = StandaloneBrokerConfig::default();
-        let built = build_mqtt5_config(&cfg, &dir).expect("valid default config");
+        let built = build_mqtt5_config(&cfg, &dir, &crate::i18n::ConsoleText::default())
+            .expect("valid default config");
         assert_eq!(built.bind_addresses.len(), 1);
         assert_eq!(built.bind_addresses[0].to_string(), "127.0.0.1:1883");
         assert_eq!(built.storage_config.base_dir, dir.join("storage"));

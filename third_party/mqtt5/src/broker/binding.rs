@@ -3,6 +3,8 @@ use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
+pub(super) type BindReporter<'a> = dyn FnMut(&str, SocketAddr, &std::io::Error, bool) + Send + 'a;
+
 #[derive(Debug)]
 pub struct BindFailure {
     pub address: SocketAddr,
@@ -18,6 +20,17 @@ pub struct BindResult<T> {
 impl<T> BindResult<T> {
     pub fn is_empty(&self) -> bool {
         self.successful.is_empty()
+    }
+
+    pub(super) fn report_failures(
+        &self,
+        transport: &str,
+        fatal: bool,
+        report: &mut BindReporter<'_>,
+    ) {
+        for failure in &self.failures {
+            report(transport, failure.address, &failure.error, fatal);
+        }
     }
 
     pub fn warn_partial_failures(&self, transport_name: &str) {

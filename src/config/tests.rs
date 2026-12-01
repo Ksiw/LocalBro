@@ -46,7 +46,12 @@ fn subscription_limit_reaches_broker_config() {
         };
         let json = serde_json::to_string(&settings).expect("serialize");
         let loaded = serde_json::from_str(&json).expect("deserialize");
-        let config = build_mqtt5_config(&loaded, Path::new(".")).expect("build MQTT config");
+        let config = build_mqtt5_config(
+            &loaded,
+            Path::new("."),
+            &crate::i18n::ConsoleText::default(),
+        )
+        .expect("build MQTT config");
         assert_eq!(config.max_subscriptions_per_client, limit);
     }
 }
@@ -69,7 +74,8 @@ fn broker_user_password_hashing_acl_and_genkey() {
     assert!(u.password.is_empty());
     assert!(u.password_hash.starts_with("$argon2"));
 
-    let pw_file = render_password_file(&[u.clone()]).expect("render password file");
+    let pw_file = render_password_file(&[u.clone()], &crate::i18n::ConsoleText::default())
+        .expect("render password file");
     assert!(pw_file.contains("sensor1:$argon2"));
 
     let acl = render_acl_file(&[u], false, &BrokerBridgeSettings::default());
@@ -131,13 +137,16 @@ fn build_mqtt5_config_with_ws_tls_auth_and_bridge() {
         ..Default::default()
     };
 
-    let error = check_standalone_config(&cfg).expect_err("invalid TLS certificate");
-    assert!(error.contains("No certificates found"));
+    let error = check_standalone_config(&cfg, &crate::i18n::ConsoleText::default())
+        .expect_err("invalid TLS certificate");
+    assert_eq!(error, "Could not load the TLS certificate or key");
     std::fs::remove_file(cert).unwrap();
-    let error = check_standalone_config(&cfg).expect_err("missing TLS certificate");
-    assert!(error.contains("cert.pem"));
+    let error = check_standalone_config(&cfg, &crate::i18n::ConsoleText::default())
+        .expect_err("missing TLS certificate");
+    assert_eq!(error, "Could not load the TLS certificate or key");
     assert!(!dir.join("passwords.txt").exists());
-    let built = build_mqtt5_config(&cfg, &dir).expect("valid full config");
+    let built = build_mqtt5_config(&cfg, &dir, &crate::i18n::ConsoleText::default())
+        .expect("valid full config");
     assert_eq!(built.bind_addresses[0].port(), 1883);
     assert!(built.bind_addresses[0].ip().is_loopback());
     assert!(built.websocket_config.is_some());
@@ -161,10 +170,13 @@ fn saves_a_complete_private_config_on_replace() {
     let dir = temp_dir("save");
     let path = dir.join("broker.json");
     let mut settings = StandaloneBrokerConfig::default();
-    save_standalone_config(&path, &settings).expect("write default config");
+    save_standalone_config(&path, &settings, &crate::i18n::ConsoleText::default())
+        .expect("write default config");
     settings.mqtt_port = 1889;
-    save_standalone_config(&path, &settings).expect("replace config");
-    let LoadedConfig::Standalone { settings, .. } = load_config_file(&path).expect("read config")
+    save_standalone_config(&path, &settings, &crate::i18n::ConsoleText::default())
+        .expect("replace config");
+    let LoadedConfig::Standalone { settings, .. } =
+        load_config_file(&path, &crate::i18n::ConsoleText::default()).expect("read config")
     else {
         panic!("expected standalone config");
     };

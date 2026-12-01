@@ -14,8 +14,9 @@ pub(in crate::tui) fn draw_about_tab(f: &mut Frame, state: &TuiState, area: Rect
         Line::from(""),
         Line::from(Span::styled(
             format!(
-                "  LocalBro (localbro) v{} — by MQTT Control RS",
-                env!("CARGO_PKG_VERSION")
+                "  LocalBro (localbro) v{} — {}",
+                env!("CARGO_PKG_VERSION"),
+                state.lang.console_text.version_credit
             ),
             Style::default().fg(THEME.highlight),
         )),

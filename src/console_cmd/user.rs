@@ -61,7 +61,7 @@ pub(super) fn cmd_user(
             };
             if let Some(&pass) = args.get(2) {
                 if let Err(e) = user.set_password(pass) {
-                    return ConsoleOutcome::err(format!("{}: {e}", text.error));
+                    return ConsoleOutcome::err(text.diagnostic(&text.password_hash_failed, e));
                 }
             }
             s.users.push(user);
@@ -117,7 +117,7 @@ pub(super) fn cmd_user(
                         out.dirty = true;
                         out
                     }
-                    Err(e) => ConsoleOutcome::err(format!("{}: {e}", text.error)),
+                    Err(e) => ConsoleOutcome::err(text.diagnostic(&text.password_hash_failed, e)),
                 }
             } else {
                 ConsoleOutcome::err(message(&text.user_missing, args[1]))
@@ -138,7 +138,7 @@ pub(super) fn cmd_user(
                 u.can_read = r;
                 u.can_write = w;
                 if let Err(e) = u.set_password(&key) {
-                    return ConsoleOutcome::err(format!("{}: {e}", text.error));
+                    return ConsoleOutcome::err(text.diagnostic(&text.password_hash_failed, e));
                 }
             } else {
                 let mut u = BrokerUser {
@@ -148,7 +148,7 @@ pub(super) fn cmd_user(
                     ..Default::default()
                 };
                 if let Err(e) = u.set_password(&key) {
-                    return ConsoleOutcome::err(format!("{}: {e}", text.error));
+                    return ConsoleOutcome::err(text.diagnostic(&text.password_hash_failed, e));
                 }
                 s.users.push(u);
             }
@@ -164,7 +164,7 @@ pub(super) fn cmd_user(
             let Some(&path) = args.get(1) else {
                 return usage("user import <file>");
             };
-            match import_users_from_file(Path::new(path), &mut s.users) {
+            match import_users_from_file(Path::new(path), &mut s.users, text) {
                 Ok(n) => {
                     let mut out = ConsoleOutcome::info(vec![format!(
                         "OK: {}",
@@ -180,7 +180,7 @@ pub(super) fn cmd_user(
             let Some(&path) = args.get(1) else {
                 return usage("user export <file>");
             };
-            match export_users_to_file(Path::new(path), &s.users) {
+            match export_users_to_file(Path::new(path), &s.users, text) {
                 Ok(n) => ConsoleOutcome::info(vec![format!(
                     "OK: {}",
                     message(&text.users_exported, &n.to_string())

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -11,12 +11,44 @@ use mqtt5::broker::MqttBroker;
 
 use crate::config::{build_mqtt5_config, StandaloneBrokerConfig};
 use crate::daemon_ctl::{spawn_unix_control_server, DaemonSharedState};
+use crate::i18n::{message, ConsoleText, LangPack};
 use crate::metrics::MetricsCollector;
 
 const MAX_LOG_LINES: usize = 300;
 
+async fn open_broker(
+    config: BrokerConfig,
+    text: &ConsoleText,
+    mut warn: impl FnMut(String) + Send,
+) -> Result<MqttBroker, String> {
+    let mut fatal = Vec::new();
+    let result = MqttBroker::with_config_reporting_bind_failures(
+        config,
+        |transport, address, error, prevents_startup| {
+            let endpoint = format!("{transport} {address}");
+            let context = message(&text.bind_failed, &endpoint);
+            let detail = format!("{context}: {}", text.io_error(error));
+            if prevents_startup {
+                fatal.push(detail);
+            } else {
+                warn(detail);
+            }
+        },
+    )
+    .await;
+    result.map_err(|error| {
+        let reason = text.mqtt_error(&error);
+        if fatal.is_empty() {
+            message(&text.broker_start_failed, reason)
+        } else {
+            message(&text.broker_start_failed, &fatal.join("\n"))
+        }
+    })
+}
+
 pub struct BrokerController {
     runtime: tokio::runtime::Runtime,
+    language: Arc<RwLock<LangPack>>,
     running_task: Option<JoinHandle<()>>,
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     stats: Option<Arc<BrokerStats>>,
@@ -25,17 +57,29 @@ pub struct BrokerController {
 }
 
 impl BrokerController {
-    pub fn new() -> Result<Self, String> {
-        let runtime = tokio::runtime::Runtime::new()
-            .map_err(|e| format!("Failed to create the Tokio runtime: {e}"))?;
+    pub fn new(lang: &LangPack) -> Result<Self, String> {
+        let runtime = tokio::runtime::Runtime::new().map_err(|e| {
+            message(
+                &lang.console_text.runtime_failed,
+                lang.console_text.io_error(&e),
+            )
+        })?;
         Ok(Self {
             runtime,
+            language: Arc::new(RwLock::new(lang.clone())),
             running_task: None,
             stop_tx: None,
             stats: None,
             logs: Arc::new(Mutex::new((VecDeque::with_capacity(MAX_LOG_LINES), 0))),
             last_error: Arc::new(Mutex::new(None)),
         })
+    }
+
+    pub fn set_language(&self, lang: &LangPack) {
+        *self
+            .language
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = lang.clone();
     }
 
     pub fn push_log(&self, msg: impl Into<String>) {
@@ -75,7 +119,11 @@ impl BrokerController {
                     self.join_broker(h);
                 }
                 if self.stop_tx.take().is_some() && self.last_error().is_none() {
-                    self.record_failure("MQTT broker stopped unexpectedly");
+                    let lang = self
+                        .language
+                        .read()
+                        .unwrap_or_else(|error| error.into_inner());
+                    self.record_failure(&lang.console_text.broker_unexpected);
                 }
                 self.stats = None;
                 return false;
@@ -110,24 +158,27 @@ impl BrokerController {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let (mut broker, shutdown_tx, mut ready_rx, stats) = self
-            .runtime
-            .block_on(async move {
-                let broker = MqttBroker::with_config(config)
-                    .await
-                    .map_err(|e| format!("Failed to start the broker: {e}"))?;
-                let shutdown_tx = broker
-                    .shutdown_sender()
-                    .ok_or_else(|| "Broker shutdown sender unavailable".to_string())?;
-                let ready_rx = broker.ready_receiver();
-                let stats = broker.stats();
-                Ok::<_, String>((broker, shutdown_tx, ready_rx, stats))
-            })?;
+        let text = self
+            .language
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .console_text
+            .clone();
+        let (mut broker, shutdown_tx, mut ready_rx, stats) = self.runtime.block_on(async {
+            let broker = open_broker(config, &text, |warning| self.push_log(warning)).await?;
+            let shutdown_tx = broker
+                .shutdown_sender()
+                .ok_or_else(|| text.shutdown_unavailable.clone())?;
+            let ready_rx = broker.ready_receiver();
+            let stats = broker.stats();
+            Ok::<_, String>((broker, shutdown_tx, ready_rx, stats))
+        })?;
 
         self.stats = Some(stats);
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         self.stop_tx = Some(stop_tx);
-        self.push_log(format!("Starting the broker on [{bind_desc}]..."));
+        self.push_log(message(&text.starting_broker, &bind_desc));
+        let language = Arc::clone(&self.language);
 
         let logs = Arc::clone(&self.logs);
         let last_error = Arc::clone(&self.last_error);
@@ -138,11 +189,15 @@ impl BrokerController {
                     if ready_rx.wait_for(|ready| *ready).await.is_err() {
                         return;
                     }
+                    let ready = {
+                        let lang = language.read().unwrap_or_else(|error| error.into_inner());
+                        message(&lang.console_text.broker_ready, &bind_desc)
+                    };
                     if let Ok(mut guard) = logs.lock() {
                         if guard.0.len() >= MAX_LOG_LINES {
                             guard.0.pop_front();
                         }
-                        guard.0.push_back(format!("Broker is ready and accepting connections ({bind_desc})"));
+                        guard.0.push_back(ready);
                         guard.1 += 1;
                     }
                     if stop_rx.await.is_ok() {
@@ -156,7 +211,13 @@ impl BrokerController {
                     () = stop_when_ready => run.await,
                 };
                 if let Err(err) = run_res {
-                    let msg = format!("Broker stopped with an error: {err}");
+                    let msg = {
+                        let lang = language.read().unwrap_or_else(|error| error.into_inner());
+                        message(
+                            &lang.console_text.broker_failed,
+                            lang.console_text.mqtt_error(&err),
+                        )
+                    };
                     if let Ok(mut e) = last_error.lock() {
                         *e = Some(msg.clone());
                     }
@@ -167,12 +228,19 @@ impl BrokerController {
                         guard.0.push_back(msg);
                         guard.1 += 1;
                     }
-                } else if let Ok(mut guard) = logs.lock() {
-                    if guard.0.len() >= MAX_LOG_LINES {
-                        guard.0.pop_front();
+                } else {
+                    let stopped = language
+                        .read()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .status_stop
+                        .clone();
+                    if let Ok(mut guard) = logs.lock() {
+                        if guard.0.len() >= MAX_LOG_LINES {
+                            guard.0.pop_front();
+                        }
+                        guard.0.push_back(stopped);
+                        guard.1 += 1;
                     }
-                    guard.0.push_back("Broker stopped".to_string());
-                    guard.1 += 1;
                 }
             });
         });
@@ -197,7 +265,11 @@ impl BrokerController {
 
     fn join_broker(&self, handle: JoinHandle<()>) {
         if handle.join().is_err() {
-            self.record_failure("MQTT broker thread panicked");
+            let lang = self
+                .language
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
+            self.record_failure(&lang.console_text.broker_panicked);
         }
     }
 
@@ -220,20 +292,21 @@ pub fn run_daemon_with_control(
     config_path: PathBuf,
     runtime_dir: PathBuf,
     socket_path: PathBuf,
+    lang: LangPack,
 ) -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     hide_console_window();
 
-    let mut controller = BrokerController::new()?;
+    let text = lang.console_text.clone();
+    let mut controller = BrokerController::new(&lang)?;
     if settings.auto_start {
-        let cfg = build_mqtt5_config(&settings, &runtime_dir)?;
+        let cfg = build_mqtt5_config(&settings, &runtime_dir, &text)
+            .map_err(|error| message(&text.configuration_failed, &error))?;
         controller.start(cfg)?;
     } else {
-        controller.push_log("Broker automatic start disabled (auto_start=false)".to_string());
+        controller.push_log(text.autostart_disabled.clone());
     }
 
-    let lang = crate::i18n::LangPack::load(&settings.language)
-        .unwrap_or_else(|_| crate::i18n::LangPack::load("en").expect("builtin en lang"));
     let shutdown = Arc::new(tokio::sync::Notify::new());
     let shared = Arc::new(Mutex::new(DaemonSharedState {
         controller,
@@ -246,9 +319,10 @@ pub fn run_daemon_with_control(
         shutdown: Arc::clone(&shutdown),
     }));
 
-    let _ctl_thread = spawn_unix_control_server(socket_path.clone(), Arc::clone(&shared))?;
+    let _ctl_thread = spawn_unix_control_server(socket_path.clone(), Arc::clone(&shared), &text)?;
 
-    let rt = tokio::runtime::Runtime::new()?;
+    let rt = tokio::runtime::Runtime::new()
+        .map_err(|error| message(&text.runtime_failed, text.io_error(&error)))?;
     let broker_failure = rt.block_on(async {
         let broker_failed = async {
             let mut interval = tokio::time::interval(Duration::from_millis(250));
@@ -272,7 +346,7 @@ pub fn run_daemon_with_control(
 
     let result = shared
         .lock()
-        .map_err(|_| "Failed to read the MQTT broker state")
+        .map_err(|_| text.daemon_state_failed)
         .map(|mut guard| {
             guard.controller.is_running();
             guard.controller.stop();
@@ -286,16 +360,23 @@ pub fn run_daemon_with_control(
     Ok(())
 }
 
-pub fn run_headless(config: BrokerConfig, managed: bool) -> Result<(), Box<dyn Error>> {
+pub fn run_headless(
+    config: BrokerConfig,
+    managed: bool,
+    lang: &LangPack,
+) -> Result<(), Box<dyn Error>> {
+    let text = &lang.console_text;
     if managed {
-        install_parent_death_signal()?;
+        install_parent_death_signal()
+            .map_err(|error| message(&text.broker_start_failed, text.io_error(&error)))?;
     }
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|error| message(&text.runtime_failed, text.io_error(&error)))?;
     runtime.block_on(async move {
-        let mut broker = MqttBroker::with_config(config).await?;
+        let mut broker = open_broker(config, text, |warning| log::warn!("{warning}")).await?;
         let shutdown_tx = broker
             .shutdown_sender()
-            .ok_or("broker shutdown unavailable")?;
+            .ok_or_else(|| text.shutdown_unavailable.clone())?;
         let mut ready_rx = broker.ready_receiver();
         let stop_task = tokio::spawn(async move {
             wait_for_stop(managed).await;
@@ -308,7 +389,7 @@ pub fn run_headless(config: BrokerConfig, managed: bool) -> Result<(), Box<dyn E
         });
         let result = broker.run().await;
         stop_task.abort();
-        result?;
+        result.map_err(|error| message(&text.broker_failed, text.mqtt_error(&error)))?;
         Ok::<(), Box<dyn Error>>(())
     })
 }
@@ -384,7 +465,6 @@ fn hide_console_window() {
         let _ = FreeConsole();
     }
 }
-
 
 #[cfg(test)]
 mod tests;

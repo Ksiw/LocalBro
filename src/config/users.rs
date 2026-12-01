@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use super::{BrokerBridgeSettings, BrokerUser};
+use crate::i18n::{message, ConsoleText};
 
-pub fn render_password_file(users: &[BrokerUser]) -> Result<String, String> {
+pub fn render_password_file(users: &[BrokerUser], text: &ConsoleText) -> Result<String, String> {
     let mut out = String::new();
     for user in users.iter().filter(|u| u.enabled) {
         let username = user.username.trim();
@@ -19,7 +20,7 @@ pub fn render_password_file(users: &[BrokerUser]) -> Result<String, String> {
                 continue;
             }
             mqtt5::broker::auth::PasswordAuthProvider::hash_password(password)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?
         };
         out.push_str(username);
         out.push(':');
@@ -29,13 +30,18 @@ pub fn render_password_file(users: &[BrokerUser]) -> Result<String, String> {
     Ok(out)
 }
 
-pub fn import_users_from_file(path: &Path, users: &mut Vec<BrokerUser>) -> Result<usize, String> {
+pub fn import_users_from_file(
+    path: &Path,
+    users: &mut Vec<BrokerUser>,
+    text: &ConsoleText,
+) -> Result<usize, String> {
     let raw = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+        .map_err(|e| text.file_error(&text.file_read_failed, path, &e))?;
     let trimmed = raw.trim();
     if trimmed.starts_with('[') {
-        let imported: Vec<BrokerUser> = serde_json::from_str(trimmed)
-            .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
+        let imported: Vec<BrokerUser> = serde_json::from_str(trimmed).map_err(|e| {
+            text.diagnostic(&message(&text.invalid_json, &path.to_string_lossy()), e)
+        })?;
         let mut count = 0;
         for mut u in imported {
             let name = u.username.trim().to_string();
@@ -45,7 +51,8 @@ pub fn import_users_from_file(path: &Path, users: &mut Vec<BrokerUser>) -> Resul
             u.username = name;
             if u.password_hash.is_empty() && !u.password.trim().is_empty() {
                 let plain = u.password.clone();
-                u.set_password(&plain)?;
+                u.set_password(&plain)
+                    .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?;
             }
             upsert_user(users, u);
             count += 1;
@@ -82,7 +89,8 @@ pub fn import_users_from_file(path: &Path, users: &mut Vec<BrokerUser>) -> Resul
         if secret.starts_with("$argon2") {
             u.password_hash = secret.to_string();
         } else {
-            u.set_password(secret)?;
+            u.set_password(secret)
+                .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?;
         }
         upsert_user(users, u);
         count += 1;
@@ -90,7 +98,11 @@ pub fn import_users_from_file(path: &Path, users: &mut Vec<BrokerUser>) -> Resul
     Ok(count)
 }
 
-pub fn export_users_to_file(path: &Path, users: &[BrokerUser]) -> Result<usize, String> {
+pub fn export_users_to_file(
+    path: &Path,
+    users: &[BrokerUser],
+    text: &ConsoleText,
+) -> Result<usize, String> {
     let mut out = String::from("# username:argon2_hash:rw|r|w|deny\n");
     let mut count = 0;
     for u in users {
@@ -102,7 +114,7 @@ pub fn export_users_to_file(path: &Path, users: &[BrokerUser]) -> Result<usize, 
             u.password_hash.trim().to_string()
         } else if !u.password.trim().is_empty() {
             mqtt5::broker::auth::PasswordAuthProvider::hash_password(u.password.trim())
-                .map_err(|e| e.to_string())?
+                .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?
         } else {
             continue;
         };
@@ -115,8 +127,7 @@ pub fn export_users_to_file(path: &Path, users: &[BrokerUser]) -> Result<usize, 
         out.push_str(&format!("{name}:{hash}:{acl}\n"));
         count += 1;
     }
-    std::fs::write(path, out)
-        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    std::fs::write(path, out).map_err(|e| text.file_error(&text.file_write_failed, path, &e))?;
     Ok(count)
 }
 

@@ -85,7 +85,10 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         info_line(
             &l.sys_tls,
             &if s.tls.enabled {
-                format!("{bind_ip}:{} (verify_peer={})", s.tls.port, s.tls.verify_peer)
+                format!(
+                    "{bind_ip}:{} (verify_peer={})",
+                    s.tls.port, s.tls.verify_peer
+                )
             } else {
                 l.off_label.clone()
             },
@@ -145,7 +148,10 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         info_line(&l.sys_pub_tx, &m.publish_out.to_string()),
         info_line(
             &l.sys_msg_rate,
-            &format!("↓ {:.1} msg/s  |  ↑ {:.1} msg/s", m.in_per_sec, m.out_per_sec),
+            &format!(
+                "↓ {:.1} msg/s  |  ↑ {:.1} msg/s",
+                m.in_per_sec, m.out_per_sec
+            ),
         ),
         info_line(
             &l.sys_traffic_rate,
@@ -157,7 +163,11 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         ),
         info_line(
             &l.sys_traffic_total,
-            &format!("↓ {}  |  ↑ {}", format_bytes(m.bytes_in), format_bytes(m.bytes_out)),
+            &format!(
+                "↓ {}  |  ↑ {}",
+                format_bytes(m.bytes_in),
+                format_bytes(m.bytes_out)
+            ),
         ),
         info_line(&l.sys_pid, &std::process::id().to_string()),
         info_line(
@@ -171,7 +181,11 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         ),
         info_line(
             &l.sys_version,
-            &format!("LocalBro v{} (by MQTT Control RS)", env!("CARGO_PKG_VERSION")),
+            &format!(
+                "LocalBro v{} ({})",
+                env!("CARGO_PKG_VERSION"),
+                l.console_text.version_credit
+            ),
         ),
     ];
 
@@ -182,7 +196,9 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         .style(Style::default().bg(THEME.bg))
         .title(l.sysinfo_left_title.as_str());
     f.render_widget(
-        Paragraph::new(left_lines).block(left_block).scroll((scroll, 0)),
+        Paragraph::new(left_lines)
+            .block(left_block)
+            .scroll((scroll, 0)),
         cols[0],
     );
 
@@ -192,7 +208,9 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         .style(Style::default().bg(THEME.bg))
         .title(l.sysinfo_right_title.as_str());
     f.render_widget(
-        Paragraph::new(right_lines).block(right_block).scroll((scroll, 0)),
+        Paragraph::new(right_lines)
+            .block(right_block)
+            .scroll((scroll, 0)),
         cols[1],
     );
 
@@ -210,8 +228,8 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         .border_style(Style::default().fg(THEME.border))
         .style(Style::default().bg(THEME.bg))
         .title(format!(
-            " CPU: {:.1}% (proc {:.1}%) ",
-            m.sys_cpu_pct, m.proc_cpu_pct
+            " CPU: {:.1}% ({} {:.1}%) ",
+            m.sys_cpu_pct, l.sys_uptime_process, m.proc_cpu_pct
         ));
     f.render_widget(
         Sparkline::default()
@@ -227,8 +245,8 @@ pub(in crate::tui) fn draw_sysinfo_tab(
         .border_style(Style::default().fg(THEME.border))
         .style(Style::default().bg(THEME.bg))
         .title(format!(
-            " RAM: {}/{} MB (proc {} MB) ",
-            m.ram_used_mb, m.ram_total_mb, m.proc_ram_mb
+            " RAM: {}/{} MB ({} {} MB) ",
+            m.ram_used_mb, m.ram_total_mb, l.sys_uptime_process, m.proc_ram_mb
         ));
     f.render_widget(
         Sparkline::default()

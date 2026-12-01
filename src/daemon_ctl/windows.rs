@@ -1,7 +1,7 @@
 //! Windows loopback transport and per-user token storage.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::windows::io::AsRawSocket;
 use std::path::{Path, PathBuf};
@@ -18,9 +18,10 @@ use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 
-use super::transport::{read_request, serve_connections, IO_TIMEOUT};
+use super::transport::{exchange, read_request, serve_connections, IO_TIMEOUT};
 use super::{CtlRequest, CtlResponse, DaemonSharedState};
 use crate::config::generate_device_key;
+use crate::i18n::{message, ConsoleText};
 
 const CONTROL_ADDR: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 19883);
 
@@ -122,34 +123,31 @@ fn bind_control(addr: SocketAddr) -> io::Result<TcpListener> {
     Ok(socket.into())
 }
 
-pub fn send_request_unix(path: &Path, req: &CtlRequest) -> Result<CtlResponse, String> {
-    let token = read_token(path).map_err(|e| {
-        format!(
-            "Failed to read the control token {}: {e}",
-            path.display()
-        )
-    })?;
-    send_request(CONTROL_ADDR, &token, req)
+pub fn send_request_unix(
+    path: &Path,
+    req: &CtlRequest,
+    text: &ConsoleText,
+) -> Result<CtlResponse, String> {
+    let token =
+        read_token(path).map_err(|error| text.file_error(&text.file_read_failed, path, &error))?;
+    send_request(CONTROL_ADDR, &token, req, text)
 }
 
-fn send_request(addr: SocketAddr, token: &str, req: &CtlRequest) -> Result<CtlResponse, String> {
-    let mut stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT)
-        .map_err(|e| format!("Failed to connect to the daemon ({addr}): {e}"))?;
+fn send_request(
+    addr: SocketAddr,
+    token: &str,
+    req: &CtlRequest,
+    text: &ConsoleText,
+) -> Result<CtlResponse, String> {
+    let stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT)
+        .map_err(|error| message(&text.control_connect_failed, text.io_error(&error)))?;
     stream
         .set_read_timeout(Some(IO_TIMEOUT))
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| message(&text.control_read_failed, text.io_error(&error)))?;
     stream
         .set_write_timeout(Some(IO_TIMEOUT))
-        .map_err(|e| e.to_string())?;
-    let payload = serde_json::to_string(&(token, req)).map_err(|e| e.to_string())?;
-    stream
-        .write_all(format!("{payload}\n").as_bytes())
-        .map_err(|e| format!("Failed to write to the control channel: {e}"))?;
-    let mut line = String::new();
-    BufReader::new(stream)
-        .read_line(&mut line)
-        .map_err(|e| format!("Failed to read the daemon response: {e}"))?;
-    serde_json::from_str(line.trim()).map_err(|e| format!("Failed to parse the daemon response: {e}"))
+        .map_err(|error| message(&text.control_write_failed, text.io_error(&error)))?;
+    exchange(stream, &(token, req), text)
 }
 
 #[cfg(test)]
@@ -164,13 +162,20 @@ fn handle_connection(
     let request = read_request(BufReader::new(&stream), |timeout| {
         stream.set_read_timeout(Some(timeout))
     })?;
-    let response = match serde_json::from_slice::<(String, CtlRequest)>(&request) {
-        Ok((supplied, request)) if supplied == token => match state.lock() {
-            Ok(mut state) => state.handle_request(request),
-            Err(_) => CtlResponse::Err("daemon lock poisoned".to_string()),
+    let request = serde_json::from_slice::<(String, CtlRequest)>(&request);
+    let response = match state.lock() {
+        Ok(mut state) => match request {
+            Ok((supplied, request)) if supplied == token => state.handle_request(request),
+            Ok(_) => CtlResponse::Err(state.lang.console_text.control_invalid_token.clone()),
+            Err(error) => {
+                let text = &state.lang.console_text;
+                CtlResponse::Err(text.diagnostic(&text.control_invalid_request, error))
+            }
         },
-        Ok(_) => CtlResponse::Err("invalid control token".to_string()),
-        Err(_) => CtlResponse::Err("bad request".to_string()),
+        Err(error) => {
+            let guard = error.into_inner();
+            CtlResponse::Err(guard.lang.console_text.daemon_state_failed.clone())
+        }
     };
     serde_json::to_writer(&mut stream, &response)?;
     stream.write_all(b"\n")
@@ -179,16 +184,15 @@ fn handle_connection(
 pub fn spawn_unix_control_server(
     token_path: PathBuf,
     shared: Arc<Mutex<DaemonSharedState>>,
+    text: &ConsoleText,
 ) -> Result<JoinHandle<()>, String> {
-    let listener = bind_control(CONTROL_ADDR)
-        .map_err(|e| format!("Failed to open local port {CONTROL_ADDR}: {e}"))?;
-    let token = generate_device_key();
-    publish_token(&token_path, &token).map_err(|e| {
-        format!(
-            "Failed to save the control token {}: {e}",
-            token_path.display()
-        )
+    let listener = bind_control(CONTROL_ADDR).map_err(|error| {
+        let context = message(&text.control_open_failed, &CONTROL_ADDR.to_string());
+        format!("{context}: {}", text.io_error(&error))
     })?;
+    let token = generate_device_key();
+    publish_token(&token_path, &token)
+        .map_err(|error| text.file_error(&text.file_write_failed, &token_path, &error))?;
     Ok(thread::spawn(move || {
         serve_connections(listener.incoming(), move |stream| {
             let _ = handle_connection(stream, &token, &shared);

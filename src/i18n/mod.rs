@@ -2,6 +2,7 @@
 
 mod console;
 mod de;
+mod diagnostic;
 mod en;
 mod es;
 mod fr;
@@ -10,9 +11,9 @@ mod zh;
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
 pub(crate) use console::message;
-use console::ConsoleText;
+pub(crate) use console::ConsoleText;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -236,9 +237,12 @@ impl LangPack {
         &["ru", "en", "zh", "es", "de", "fr"]
     }
 
-
     /// Loads a built-in language pack by code or from a JSON file path.
     pub fn load(spec: &str) -> Result<Self, String> {
+        Self::load_for(spec, ConsoleText::english())
+    }
+
+    pub(crate) fn load_for(spec: &str, text: &ConsoleText) -> Result<Self, String> {
         match spec.trim().to_lowercase().as_str() {
             "ru" => Ok(Self::ru()),
             "" | "en" => Ok(Self::en()),
@@ -247,11 +251,12 @@ impl LangPack {
             "de" => Ok(Self::de()),
             "fr" => Ok(Self::fr()),
             _ => {
-                let path = spec.trim();
-                let raw = std::fs::read_to_string(Path::new(path))
-                    .map_err(|e| format!("Failed to read language pack {path}: {e}"))?;
-                serde_json::from_str(&raw)
-                    .map_err(|e| format!("Failed to parse language pack {path}: {e}"))
+                let path = Path::new(spec.trim());
+                let raw = std::fs::read_to_string(path)
+                    .map_err(|error| text.file_error(&text.file_read_failed, path, &error))?;
+                serde_json::from_str(&raw).map_err(|error| {
+                    text.diagnostic(&message(&text.invalid_json, &path.to_string_lossy()), error)
+                })
             }
         }
     }
@@ -260,8 +265,7 @@ impl LangPack {
     pub fn export(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize language pack: {e}"))?;
-        std::fs::write(path, json)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+        std::fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
     }
 }
 
@@ -272,27 +276,58 @@ mod tests {
     #[test]
     fn all_builtin_languages_load_and_have_required_fields() {
         for &code in LangPack::supported_codes() {
-            let pack = LangPack::load(code).unwrap_or_else(|e| panic!("failed to load {code}: {e}"));
-            assert!(!pack.tab_sysinfo.trim().is_empty(), "{code}: tab_sysinfo empty");
-            assert!(!pack.tab_console.trim().is_empty(), "{code}: tab_console empty");
+            let pack =
+                LangPack::load(code).unwrap_or_else(|e| panic!("failed to load {code}: {e}"));
+            assert!(
+                !pack.tab_sysinfo.trim().is_empty(),
+                "{code}: tab_sysinfo empty"
+            );
+            assert!(
+                !pack.tab_console.trim().is_empty(),
+                "{code}: tab_console empty"
+            );
             assert!(!pack.tab_users.trim().is_empty(), "{code}: tab_users empty");
-            assert!(!pack.tab_settings.trim().is_empty(), "{code}: tab_settings empty");
+            assert!(
+                !pack.tab_settings.trim().is_empty(),
+                "{code}: tab_settings empty"
+            );
             assert!(!pack.tab_about.trim().is_empty(), "{code}: tab_about empty");
             assert!(!pack.tab_help.trim().is_empty(), "{code}: tab_help empty");
             assert!(!pack.btn_exit.trim().is_empty(), "{code}: btn_exit empty");
-            assert!(!pack.btn_start_daemon.trim().is_empty(), "{code}: btn_start_daemon empty");
-            assert!(!pack.btn_kill_daemon.trim().is_empty(), "{code}: btn_kill_daemon empty");
+            assert!(
+                !pack.btn_start_daemon.trim().is_empty(),
+                "{code}: btn_start_daemon empty"
+            );
+            assert!(
+                !pack.btn_kill_daemon.trim().is_empty(),
+                "{code}: btn_kill_daemon empty"
+            );
             assert!(!pack.help_lines.is_empty(), "{code}: help_lines empty");
-            assert!(!pack.console_help_lines.is_empty(), "{code}: console_help_lines empty");
-            assert!(!pack.status_running.trim().is_empty(), "{code}: status_running empty");
-            assert!(!pack.status_stopped.trim().is_empty(), "{code}: status_stopped empty");
+            assert!(
+                !pack.console_help_lines.is_empty(),
+                "{code}: console_help_lines empty"
+            );
+            assert!(
+                !pack.status_running.trim().is_empty(),
+                "{code}: status_running empty"
+            );
+            assert!(
+                !pack.status_stopped.trim().is_empty(),
+                "{code}: status_stopped empty"
+            );
         }
     }
 
     #[test]
     fn load_aliases_and_unknown_file_error() {
-        assert_eq!(LangPack::load("").unwrap().tab_sysinfo, LangPack::en().tab_sysinfo);
-        assert_eq!(LangPack::load("CN").unwrap().tab_sysinfo, LangPack::zh().tab_sysinfo);
+        assert_eq!(
+            LangPack::load("").unwrap().tab_sysinfo,
+            LangPack::en().tab_sysinfo
+        );
+        assert_eq!(
+            LangPack::load("CN").unwrap().tab_sysinfo,
+            LangPack::zh().tab_sysinfo
+        );
         assert!(LangPack::load("/nonexistent/lang_pack_12345.json").is_err());
     }
 

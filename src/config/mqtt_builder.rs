@@ -10,28 +10,33 @@ use mqtt5::broker::tls_acceptor::TlsAcceptorConfig;
 use mqtt5::{MqttError, QoS};
 
 use super::{BrokerBindMode, BrokerBridgeProto, BrokerBridgeSettings, StandaloneBrokerConfig};
-use crate::config::validate_settings;
-use crate::config::users::render_password_file;
 use crate::config::users::render_acl_file;
+use crate::config::users::render_password_file;
+use crate::config::validate_settings;
+use crate::i18n::{message, ConsoleText};
 
 /// Builds a validated `mqtt5::BrokerConfig`, writing runtime `passwords.txt` and `acl.txt`.
 pub fn build_mqtt5_config(
     settings: &StandaloneBrokerConfig,
     runtime_dir: &Path,
+    text: &ConsoleText,
 ) -> Result<BrokerConfig, String> {
-    build_config(settings, runtime_dir, true)
+    build_config(settings, runtime_dir, true, text)
 }
 
-pub fn check_standalone_config(settings: &StandaloneBrokerConfig) -> Result<(), String> {
-    let config = build_config(settings, Path::new("."), false)?;
-    check_tls_config(&config)
+pub fn check_standalone_config(
+    settings: &StandaloneBrokerConfig,
+    text: &ConsoleText,
+) -> Result<(), String> {
+    let config = build_config(settings, Path::new("."), false, text)?;
+    check_tls_config(&config, text)
 }
 
-pub fn check_tls_config(config: &BrokerConfig) -> Result<(), String> {
+pub fn check_tls_config(config: &BrokerConfig, text: &ConsoleText) -> Result<(), String> {
     if let Some(tls) = &config.tls_config {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| message(&text.runtime_failed, text.io_error(&error)))?;
         runtime
             .block_on(async {
                 TlsAcceptorConfig::from_broker_config(tls)
@@ -39,9 +44,9 @@ pub fn check_tls_config(config: &BrokerConfig) -> Result<(), String> {
                     .build_acceptor()?;
                 Ok(())
             })
-            .map_err(|error: MqttError| error.to_string())?;
+            .map_err(|error: MqttError| text.diagnostic(&text.tls_config_invalid, error))?;
     } else if config.websocket_tls_config.is_some() {
-        return Err("WSS requires TLS to be configured".to_string());
+        return Err(text.wss_requires_tls.clone());
     }
     Ok(())
 }
@@ -50,24 +55,24 @@ fn build_config(
     settings: &StandaloneBrokerConfig,
     runtime_dir: &Path,
     write_files: bool,
+    text: &ConsoleText,
 ) -> Result<BrokerConfig, String> {
-    validate_settings(settings)?;
+    validate_settings(settings, text)?;
 
     let password_path = runtime_dir.join("passwords.txt");
     let acl_path = runtime_dir.join("acl.txt");
-    let allow_anonymous =
-        !settings.require_auth && settings.users.iter().all(|user| !user.enabled);
+    let allow_anonymous = !settings.require_auth && settings.users.iter().all(|user| !user.enabled);
 
     let mut auth = if allow_anonymous {
         AuthConfig::new().with_allow_anonymous(true)
     } else {
-        let passwords = render_password_file(&settings.users)?;
+        let passwords = render_password_file(&settings.users, text)?;
         if write_files {
             let acl = render_acl_file(&settings.users, !settings.require_auth, &settings.bridge);
             super::files::write_private_file(&password_path, passwords.as_bytes())
-                .map_err(|e| format!("Failed to write passwords.txt: {e}"))?;
+                .map_err(|e| text.file_error(&text.file_write_failed, &password_path, &e))?;
             super::files::write_private_file(&acl_path, acl.as_bytes())
-                .map_err(|e| format!("Failed to write acl.txt: {e}"))?;
+                .map_err(|e| text.file_error(&text.file_write_failed, &acl_path, &e))?;
         }
         AuthConfig::new()
             .with_allow_anonymous(!settings.require_auth)
@@ -97,7 +102,7 @@ fn build_config(
         .unwrap_or_else(|| runtime_dir.join("storage"));
     if write_files && settings.persist_retained {
         super::files::private_dir(&config.storage_config.base_dir)
-            .map_err(|e| format!("Failed to create the storage directory: {e}"))?;
+            .map_err(|e| message(&text.storage_create_failed, text.io_error(&e)))?;
     }
 
     if settings.websocket_enabled {
@@ -137,7 +142,9 @@ fn build_config(
         config.bridges.push(bridge);
     }
 
-    config.validate().map_err(|e| e.to_string())?;
+    config
+        .validate()
+        .map_err(|error| text.mqtt_error(&error).to_string())?;
     Ok(config)
 }
 

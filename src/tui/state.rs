@@ -9,9 +9,9 @@ use ratatui::widgets::ListState;
 use crate::cat_pet::CatPet;
 use crate::config::{save_standalone_config, StandaloneBrokerConfig};
 use crate::daemon_ctl::{send_request_unix, spawn_daemon_and_wait, CtlRequest, CtlResponse};
+use crate::file_picker::FilePickerState;
 use crate::i18n::LangPack;
 use crate::metrics::TelemetrySnapshot;
-use crate::file_picker::FilePickerState;
 
 use super::backend::BrokerBackend;
 use super::{ClickTarget, EditTarget, MouseAction, Tab};
@@ -106,6 +106,16 @@ impl TuiState {
         }
     }
 
+    pub(crate) fn set_language(&mut self, backend: &BrokerBackend, code: String, lang: LangPack) {
+        self.lang = lang;
+        self.settings.language = code;
+        self.dirty = true;
+        self.status_line = match backend.sync_settings(&self.settings, &self.lang.console_text) {
+            Ok(()) => self.lang.status_lang_loaded.clone(),
+            Err(error) => error,
+        };
+    }
+
     pub(crate) fn poll_backend(&mut self, backend: &mut BrokerBackend) {
         if !backend.connected {
             return;
@@ -116,6 +126,7 @@ impl TuiState {
                 since_log_seq: self.synced_controller_logs,
                 known_settings_rev: self.remote_settings_rev,
             },
+            &self.lang.console_text,
         ) {
             Ok(CtlResponse::State {
                 running: r,
@@ -129,13 +140,18 @@ impl TuiState {
                 backend.running = r;
                 if let Some(new_settings) = settings {
                     if !self.dirty && self.editing.is_none() {
+                        if new_settings.language != self.settings.language {
+                            if let Ok(pack) = LangPack::load(&new_settings.language) {
+                                self.lang = pack;
+                            }
+                        }
                         self.settings = *new_settings;
                         self.remote_settings_rev = settings_rev;
                     }
                 }
                 self.metrics = *telemetry;
                 for line in new_logs {
-                    self.push_console(format!("[daemon] {line}"));
+                    self.push_console(format!("[{}] {line}", self.lang.console_text.daemon_label));
                 }
                 self.synced_controller_logs = total_logs;
                 if let Some(err) = last_error {
@@ -155,12 +171,18 @@ impl TuiState {
     pub(crate) fn start_broker(&mut self, backend: &mut BrokerBackend) {
         if !backend.connected {
             self.settings.auto_start = true;
-            if let Err(e) = save_standalone_config(&self.config_path, &self.settings) {
+            if let Err(e) =
+                save_standalone_config(&self.config_path, &self.settings, &self.lang.console_text)
+            {
                 self.push_console(e.clone());
                 self.status_line = e;
                 return;
             }
-            match spawn_daemon_and_wait(&self.config_path, &self.socket_path) {
+            match spawn_daemon_and_wait(
+                &self.config_path,
+                &self.socket_path,
+                &self.lang.console_text,
+            ) {
                 Ok(live_sock) => {
                     backend.socket_path = live_sock;
                     backend.connected = true;
@@ -183,6 +205,7 @@ impl TuiState {
             match send_request_unix(
                 &backend.socket_path,
                 &CtlRequest::SetSettings(Box::new(self.settings.clone())),
+                &self.lang.console_text,
             ) {
                 Ok(CtlResponse::Err(e)) => {
                     self.status_line = e;
@@ -195,7 +218,11 @@ impl TuiState {
                 _ => {}
             }
         }
-        match send_request_unix(&backend.socket_path, &CtlRequest::Start) {
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::Start,
+            &self.lang.console_text,
+        ) {
             Ok(CtlResponse::Ok(_)) => {
                 self.settings.auto_start = true;
                 self.status_line = self.lang.status_started.clone();
@@ -210,7 +237,11 @@ impl TuiState {
             self.status_line = self.lang.status_stop.clone();
             return;
         }
-        match send_request_unix(&backend.socket_path, &CtlRequest::Stop) {
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::Stop,
+            &self.lang.console_text,
+        ) {
             Ok(CtlResponse::Ok(_)) => {
                 self.settings.auto_start = false;
                 self.status_line = self.lang.status_stop.clone();
@@ -229,6 +260,7 @@ impl TuiState {
             match send_request_unix(
                 &backend.socket_path,
                 &CtlRequest::SetSettings(Box::new(self.settings.clone())),
+                &self.lang.console_text,
             ) {
                 Ok(CtlResponse::Err(e)) => {
                     self.status_line = e;
@@ -241,7 +273,11 @@ impl TuiState {
                 _ => {}
             }
         }
-        match send_request_unix(&backend.socket_path, &CtlRequest::Restart) {
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::Restart,
+            &self.lang.console_text,
+        ) {
             Ok(CtlResponse::Ok(_)) => self.status_line = self.lang.status_started.clone(),
             Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
             _ => {}
@@ -252,7 +288,11 @@ impl TuiState {
         if !backend.connected {
             return true;
         }
-        match send_request_unix(&backend.socket_path, &CtlRequest::Shutdown) {
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::Shutdown,
+            &self.lang.console_text,
+        ) {
             Ok(CtlResponse::Ok(_)) => {
                 backend.connected = false;
                 backend.running = false;
@@ -273,7 +313,8 @@ impl TuiState {
 
     pub(crate) fn save_config(&mut self, backend: &BrokerBackend) {
         if !backend.connected {
-            match save_standalone_config(&self.config_path, &self.settings) {
+            match save_standalone_config(&self.config_path, &self.settings, &self.lang.console_text)
+            {
                 Ok(()) => {
                     self.dirty = false;
                     let msg = format!("{}: {}", self.lang.status_saved, self.config_path.display());
@@ -287,11 +328,15 @@ impl TuiState {
             }
             return;
         }
-        if let Err(e) = backend.sync_settings(&self.settings) {
+        if let Err(e) = backend.sync_settings(&self.settings, &self.lang.console_text) {
             self.status_line = e;
             return;
         }
-        match send_request_unix(&backend.socket_path, &CtlRequest::Save) {
+        match send_request_unix(
+            &backend.socket_path,
+            &CtlRequest::Save,
+            &self.lang.console_text,
+        ) {
             Ok(CtlResponse::Ok(msg)) => {
                 self.dirty = false;
                 self.status_line = msg;

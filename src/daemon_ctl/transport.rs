@@ -1,7 +1,31 @@
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
+
+use crate::i18n::{message, ConsoleText};
+
+use super::CtlResponse;
+
+pub(super) fn exchange(
+    mut stream: impl Read + Write,
+    request: &impl serde::Serialize,
+    text: &ConsoleText,
+) -> Result<CtlResponse, String> {
+    let mut payload = serde_json::to_vec(request)
+        .map_err(|error| text.diagnostic(&text.file_encode_failed, error))?;
+    payload.push(b'\n');
+    stream
+        .write_all(&payload)
+        .map_err(|error| message(&text.control_write_failed, text.io_error(&error)))?;
+
+    let mut response = String::new();
+    BufReader::new(stream)
+        .read_line(&mut response)
+        .map_err(|error| message(&text.control_read_failed, text.io_error(&error)))?;
+    serde_json::from_str(response.trim())
+        .map_err(|error| text.diagnostic(&text.control_invalid_response, error))
+}
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;

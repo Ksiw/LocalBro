@@ -8,7 +8,7 @@ use crate::runner::{BrokerController, MAX_LOG_LINES};
 
 #[test]
 fn ring_buffer_log_overflow_and_since() {
-    let ctrl = BrokerController::new().expect("controller");
+    let ctrl = BrokerController::new(&crate::i18n::LangPack::default()).expect("controller");
     let total_pushed = MAX_LOG_LINES + 50;
     for i in 0..total_pushed {
         ctrl.push_log(format!("line-{i}"));
@@ -49,9 +49,10 @@ fn broker_controller_start_is_running_and_stop_on_ephemeral_port() {
         mqtt_port: port,
         ..Default::default()
     };
-    let mqtt5_cfg = build_mqtt5_config(&cfg, &runtime_dir).expect("build mqtt5 config");
+    let mqtt5_cfg = build_mqtt5_config(&cfg, &runtime_dir, &crate::i18n::ConsoleText::default())
+        .expect("build mqtt5 config");
 
-    let mut ctrl = BrokerController::new().expect("controller");
+    let mut ctrl = BrokerController::new(&crate::i18n::LangPack::default()).expect("controller");
     assert!(!ctrl.is_running());
 
     ctrl.start(mqtt5_cfg).expect("start broker");
@@ -73,7 +74,8 @@ fn broker_controller_start_is_running_and_stop_on_ephemeral_port() {
     assert!(!ctrl.is_running());
     assert!(ctrl.last_error().is_none());
 
-    let mqtt5_cfg = build_mqtt5_config(&cfg, &runtime_dir).expect("rebuild MQTT config");
+    let mqtt5_cfg = build_mqtt5_config(&cfg, &runtime_dir, &crate::i18n::ConsoleText::default())
+        .expect("rebuild MQTT config");
     ctrl.start(mqtt5_cfg).expect("restart broker");
     ctrl.stop();
     assert!(!ctrl.is_running());
@@ -82,10 +84,9 @@ fn broker_controller_start_is_running_and_stop_on_ephemeral_port() {
     let _ = std::fs::remove_dir_all(&runtime_dir);
 }
 
-
 #[test]
 fn unrequested_broker_exit_is_reported_as_failure() {
-    let mut ctrl = BrokerController::new().expect("controller");
+    let mut ctrl = BrokerController::new(&crate::i18n::LangPack::default()).expect("controller");
     let (stop_tx, _stop_rx) = tokio::sync::oneshot::channel();
     let worker = std::thread::spawn(|| {});
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -98,4 +99,24 @@ fn unrequested_broker_exit_is_reported_as_failure() {
 
     assert!(!ctrl.is_running());
     assert!(ctrl.last_error().is_some());
+}
+
+#[test]
+fn occupied_mqtt_port_is_reported_in_the_selected_language() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve port");
+    let addr = listener.local_addr().expect("reserved address");
+    let lang = crate::i18n::LangPack::ru();
+    let mut controller = BrokerController::new(&lang).expect("controller");
+
+    let config = mqtt5::broker::config::BrokerConfig::default().with_bind_address(addr);
+    let error = controller
+        .start(config)
+        .expect_err("port is already occupied");
+
+    assert!(error.contains(&addr.to_string()), "{error}");
+    assert!(
+        error.contains(&lang.console_text.io_address_in_use),
+        "{error}"
+    );
+    assert!(!controller.is_running());
 }

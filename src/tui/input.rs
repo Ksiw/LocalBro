@@ -57,7 +57,11 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-pub(super) fn handle_mouse(mouse: MouseEvent, state: &mut TuiState, backend: &mut BrokerBackend) -> bool {
+pub(super) fn handle_mouse(
+    mouse: MouseEvent,
+    state: &mut TuiState,
+    backend: &mut BrokerBackend,
+) -> bool {
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) => {
             let col = mouse.column;
@@ -83,11 +87,11 @@ pub(super) fn handle_mouse(mouse: MouseEvent, state: &mut TuiState, backend: &mu
                         activate_server_row(state, backend);
                     }
                     MouseAction::SelectUser(idx) => state.user_idx = idx,
-                    MouseAction::PickerEntry(idx) => activate_picker_entry(state, idx),
+                    MouseAction::PickerEntry(idx) => activate_picker_entry(state, backend, idx),
                     MouseAction::PickerConfirmDir => {
                         if let Some(picker) = state.file_picker.take() {
                             let chosen = picker.current_dir.display().to_string();
-                            super::tabs::apply_path_choice(state, picker.target, chosen);
+                            super::tabs::apply_path_choice(state, backend, picker.target, chosen);
                         }
                     }
                     MouseAction::PickerCancel => {
@@ -170,13 +174,22 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
 
     if state.show_kill_daemon_confirm {
         match key.code {
-            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Char('д') | KeyCode::Char('Д') => {
+            KeyCode::Enter
+            | KeyCode::Char('y')
+            | KeyCode::Char('Y')
+            | KeyCode::Char('д')
+            | KeyCode::Char('Д') => {
                 if state.shutdown_daemon(backend) {
                     return true;
                 }
                 state.show_kill_daemon_confirm = false;
             }
-            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('н') | KeyCode::Char('Н') | KeyCode::Char('q') => {
+            KeyCode::Esc
+            | KeyCode::Char('n')
+            | KeyCode::Char('N')
+            | KeyCode::Char('н')
+            | KeyCode::Char('Н')
+            | KeyCode::Char('q') => {
                 state.show_kill_daemon_confirm = false;
             }
             _ => {}
@@ -186,7 +199,11 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
 
     if state.show_quit_confirm {
         match key.code {
-            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Char('д') | KeyCode::Char('Д') => {
+            KeyCode::Enter
+            | KeyCode::Char('y')
+            | KeyCode::Char('Y')
+            | KeyCode::Char('д')
+            | KeyCode::Char('Д') => {
                 return true;
             }
             KeyCode::Char('k') | KeyCode::Char('K') | KeyCode::Char('л') | KeyCode::Char('Л')
@@ -195,7 +212,12 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
                 state.show_quit_confirm = false;
                 state.show_kill_daemon_confirm = true;
             }
-            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('н') | KeyCode::Char('Н') | KeyCode::Char('q') => {
+            KeyCode::Esc
+            | KeyCode::Char('n')
+            | KeyCode::Char('N')
+            | KeyCode::Char('н')
+            | KeyCode::Char('Н')
+            | KeyCode::Char('q') => {
                 state.show_quit_confirm = false;
             }
             _ => {}
@@ -213,7 +235,7 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
     }
 
     if state.file_picker.is_some() {
-        handle_picker_key(key.code, state);
+        handle_picker_key(key.code, state, backend);
         return false;
     }
 
@@ -291,4 +313,3 @@ pub(super) fn handle_key(key: KeyEvent, state: &mut TuiState, backend: &mut Brok
     }
     false
 }
-

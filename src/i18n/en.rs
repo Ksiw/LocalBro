@@ -48,7 +48,6 @@ impl LangPack {
                 "".into(),
                 "4. Daemon & CLI Automation".into(),
                 "  • localbro — starts local TUI (or attaches to an already running daemon).".into(),
-                "  • localbro --local — force local TUI without attaching to a running daemon.".into(),
                 "  • localbro --headless — run background daemon without TUI.".into(),
                 "  • localbro --attach — attach TUI to a running background daemon.".into(),
                 "  • localbro ctl <cmd> — run console command against daemon (--json for JSON, `ctl -` for stdin pipe).".into(),

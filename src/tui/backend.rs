@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::config::StandaloneBrokerConfig;
 use crate::daemon_ctl::{send_request_unix, CtlRequest, CtlResponse};
+use crate::i18n::ConsoleText;
 
 pub struct BrokerBackend {
     pub(super) socket_path: PathBuf,
@@ -22,11 +23,16 @@ impl BrokerBackend {
 
     pub fn push_log(&self, _msg: String) {}
 
-    pub fn sync_settings(&self, settings: &StandaloneBrokerConfig) -> Result<(), String> {
+    pub fn sync_settings(
+        &self,
+        settings: &StandaloneBrokerConfig,
+        text: &ConsoleText,
+    ) -> Result<(), String> {
         if self.connected {
             match send_request_unix(
                 &self.socket_path,
                 &CtlRequest::SetSettings(Box::new(settings.clone())),
+                text,
             )? {
                 CtlResponse::Ok(_) => Ok(()),
                 CtlResponse::Err(e) => Err(e),

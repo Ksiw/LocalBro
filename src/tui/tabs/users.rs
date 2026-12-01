@@ -32,11 +32,12 @@ pub(in crate::tui) fn handle_users_key(
         KeyCode::Char('g') if len > 0 => {
             let key = generate_device_key();
             if let Err(e) = state.settings.users[state.user_idx].set_password(&key) {
-                state.status_line = e;
+                let text = &state.lang.console_text;
+                state.status_line = text.diagnostic(&text.password_hash_failed, e);
             } else {
                 let name = state.settings.users[state.user_idx].username.clone();
                 state.dirty = true;
-                let _ = backend.sync_settings(&state.settings);
+                let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
                 crate::tui::copy_to_terminal_clipboard(&key);
                 let msg = format!("{} [{name}]: {key}", state.lang.status_key_copied);
                 backend.push_log(msg.clone());
@@ -91,8 +92,16 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
         .enumerate()
         .map(|(idx, u)| {
             let selected = idx == state.user_idx;
-            let bg = if selected { THEME.bg_selected } else { THEME.bg };
-            let enabled = if u.enabled { "ON " } else { "OFF" };
+            let bg = if selected {
+                THEME.bg_selected
+            } else {
+                THEME.bg
+            };
+            let enabled = if u.enabled {
+                &state.lang.on_label
+            } else {
+                &state.lang.off_label
+            };
             let read = if u.can_read { "R" } else { "-" };
             let write = if u.can_write { "W" } else { "-" };
             let pwd = if !u.has_password() {
@@ -104,7 +113,11 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
             ListItem::new(Line::from(vec![
                 Span::styled(
                     format!("{prefix}{:<20} ", u.username),
-                    Style::default().fg(if selected { THEME.highlight } else { THEME.text_light }),
+                    Style::default().fg(if selected {
+                        THEME.highlight
+                    } else {
+                        THEME.text_light
+                    }),
                 ),
                 Span::styled(
                     format!("[{enabled}] [{read}{write}] "),
@@ -147,7 +160,11 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
         .borders(Borders::ALL)
         .border_style(Style::default().fg(THEME.border_active))
         .style(Style::default().bg(THEME.bg))
-        .title(format!("{}({}) ", l.users_title, state.settings.users.len()));
+        .title(format!(
+            "{}({}) ",
+            l.users_title,
+            state.settings.users.len()
+        ));
     f.render_widget(List::new(items).block(left_block), cols[0]);
 
     let mut details = Vec::new();
@@ -180,7 +197,11 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
             format!(
                 "{:<14}: {}",
                 l.users_field_status,
-                if u.enabled { &l.users_active } else { &l.users_disabled }
+                if u.enabled {
+                    &l.users_active
+                } else {
+                    &l.users_disabled
+                }
             ),
             Style::default().fg(THEME.text_light),
         )));
@@ -188,7 +209,11 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
             format!(
                 "{:<14}: {}",
                 l.users_field_read,
-                if u.can_read { &l.users_allowed } else { &l.users_denied }
+                if u.can_read {
+                    &l.users_allowed
+                } else {
+                    &l.users_denied
+                }
             ),
             Style::default().fg(THEME.text_main),
         )));
@@ -196,7 +221,11 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
             format!(
                 "{:<14}: {}",
                 l.users_field_write,
-                if u.can_write { &l.users_allowed } else { &l.users_denied }
+                if u.can_write {
+                    &l.users_allowed
+                } else {
+                    &l.users_denied
+                }
             ),
             Style::default().fg(THEME.text_main),
         )));
@@ -257,7 +286,10 @@ pub(in crate::tui) fn draw_users_tab(f: &mut Frame, state: &mut TuiState, area: 
         let left = pair[0].as_str();
         let right = pair.get(1).map(String::as_str).unwrap_or("");
         details.push(Line::from(vec![
-            Span::styled(format!(" {:<18}", left), Style::default().fg(THEME.text_main)),
+            Span::styled(
+                format!(" {:<18}", left),
+                Style::default().fg(THEME.text_main),
+            ),
             Span::styled(
                 if right.is_empty() {
                     String::new()

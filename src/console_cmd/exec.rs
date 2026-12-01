@@ -2,7 +2,7 @@
 
 use crate::config::StandaloneBrokerConfig;
 use crate::daemon_ctl::DaemonSharedState;
-use crate::i18n::LangPack;
+use crate::i18n::{message, LangPack};
 use crate::metrics::TelemetrySnapshot;
 use crate::tui::{format_bytes, format_uptime, BrokerBackend, TuiState};
 
@@ -74,9 +74,7 @@ pub(crate) fn execute_console_command(
         state.dirty = true;
     }
     if let Some((code, pack)) = outcome.new_lang {
-        state.lang = pack;
-        state.settings.language = code;
-        state.dirty = true;
+        state.set_language(backend, code, pack);
     }
     for line in outcome.lines {
         state.push_console(line);
@@ -88,7 +86,7 @@ pub(crate) fn execute_console_command(
             ConsoleAction::Restart => state.restart_broker(backend),
             ConsoleAction::Save => state.save_config(backend),
             ConsoleAction::SyncSettings => {
-                let _ = backend.sync_settings(&state.settings);
+                let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
             }
             ConsoleAction::Exit => return true,
             ConsoleAction::Shutdown => {
@@ -126,7 +124,7 @@ pub(crate) fn execute_daemon_command(
         shared.settings_rev = shared.settings_rev.wrapping_add(1);
     }
     if let Some((code, pack)) = outcome.new_lang.take() {
-        shared.lang = pack;
+        shared.update_language(pack);
         shared.settings.language = code;
         shared.settings_rev = shared.settings_rev.wrapping_add(1);
     }
@@ -253,23 +251,35 @@ pub(super) fn exec_core(
             } else {
                 &lang.status_stopped
             };
+            let toggle = |enabled| {
+                if enabled {
+                    &lang.on_label
+                } else {
+                    &lang.off_label
+                }
+            };
             ConsoleOutcome::info(vec![format!(
-                "{running} (up {}) | MQTT: {} | WS: {} ({}) | TLS: {} ({}) | auth: {} | bridge: {}",
+                "{running} ({} {}) | MQTT: {} | WS: {} ({}) | TLS: {} ({}) | {}: {} | {}: {}",
+                lang.status_up,
                 format_uptime(metrics.broker_uptime_secs),
                 settings.mqtt_port,
-                settings.websocket_enabled,
+                toggle(settings.websocket_enabled),
                 settings.websocket_port,
-                settings.tls.enabled,
+                toggle(settings.tls.enabled),
                 settings.tls.port,
-                settings.require_auth,
-                settings.bridge.enabled,
+                lang.console_text.auth_label,
+                toggle(settings.require_auth),
+                lang.sys_bridge,
+                toggle(settings.bridge.enabled),
             )])
         }
         "stats" => ConsoleOutcome::info(vec![format!(
-            "{}: {} (max {}, total {}) | rx/tx: {}/{} ({:.0}/s, {:.0}/s) | ↓{} ↑{}",
+            "{}: {} ({} {}, {} {}) | ↓/↑: {}/{} ({:.0}/s, {:.0}/s) | ↓{} ↑{}",
             lang.clients_label,
             metrics.clients_now,
+            lang.console_text.max_label,
             metrics.clients_max,
+            lang.sys_users_fmt_total,
             metrics.clients_total,
             metrics.msgs_in,
             metrics.msgs_out,
@@ -285,9 +295,15 @@ pub(super) fn exec_core(
             ConsoleOutcome::info(lines)
         }
         "lang" => {
-            let Some(spec) = parts.get(1).copied() else {
+            let spec = cmd
+                .trim_start()
+                .strip_prefix(head)
+                .unwrap_or_default()
+                .trim();
+            if spec.is_empty() {
                 return ConsoleOutcome::info(vec![format!(
-                    "language = {} ({}: {})",
+                    "{} = {} ({}: {})",
+                    lang.console_text.language,
                     if settings.language.trim().is_empty() {
                         "en"
                     } else {
@@ -296,14 +312,17 @@ pub(super) fn exec_core(
                     lang.console_text.builtin_languages,
                     LangPack::supported_codes().join(", ")
                 )]);
-            };
-            match LangPack::load(spec) {
+            }
+            match LangPack::load_for(spec, &lang.console_text) {
                 Ok(pack) => {
-                    let mut out = ConsoleOutcome::info(vec![format!("OK: language = {spec}")]);
+                    let mut out = ConsoleOutcome::info(vec![format!(
+                        "OK: {} = {spec}",
+                        pack.console_text.language
+                    )]);
                     out.new_lang = Some((spec.to_string(), pack));
                     out
                 }
-                Err(e) => ConsoleOutcome::err(e),
+                Err(e) => ConsoleOutcome::err(message(&lang.console_text.language_failed, &e)),
             }
         }
         "get" => cmd_get(&parts[1..], settings, lang),

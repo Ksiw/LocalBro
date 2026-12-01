@@ -144,7 +144,7 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
                 ..Default::default()
             };
             state.dirty = true;
-            let _ = backend.sync_settings(&state.settings);
+            let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
             state.status_line = state.lang.status_defaults.clone();
         }
         5 => {
@@ -159,7 +159,12 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
             state.settings.websocket_enabled = !state.settings.websocket_enabled;
             state.dirty = true;
         }
-        8 => state.editing = Some((EditTarget::WsPort, state.settings.websocket_port.to_string())),
+        8 => {
+            state.editing = Some((
+                EditTarget::WsPort,
+                state.settings.websocket_port.to_string(),
+            ))
+        }
         9 => {
             state.settings.websocket_tls_enabled = !state.settings.websocket_tls_enabled;
             state.dirty = true;
@@ -289,11 +294,7 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
                 .unwrap_or(codes.len() - 1);
             let next_code = codes[(cur_idx + 1) % codes.len()];
             if let Ok(pack) = LangPack::load(next_code) {
-                state.lang = pack;
-                state.settings.language = next_code.to_string();
-                state.dirty = true;
-                let _ = backend.sync_settings(&state.settings);
-                state.status_line = format!("Language: {next_code}");
+                state.set_language(backend, next_code.to_string(), pack);
             }
         }
         33 => {
@@ -306,7 +307,6 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
         _ => {}
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -342,9 +342,7 @@ mod tests {
             .expect("draw server settings");
         let buffer = terminal.backend().buffer();
         let label_row = state.server_row as u16 + 1;
-        let rendered_row: String = (0..80)
-            .map(|x| buffer[(x, label_row)].symbol())
-            .collect();
+        let rendered_row: String = (0..80).map(|x| buffer[(x, label_row)].symbol()).collect();
         assert!(rendered_row.contains(&state.lang.row_max_subscriptions_per_client));
         assert!(rendered_row.contains("512"));
 

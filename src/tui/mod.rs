@@ -23,7 +23,7 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 
 use crate::config::StandaloneBrokerConfig;
-use crate::daemon_ctl::find_live_socket;
+use crate::daemon_ctl::{find_live_socket, require_live_socket};
 use crate::i18n::LangPack;
 
 mod backend;
@@ -168,27 +168,30 @@ pub fn run_tui(
     runtime_dir: PathBuf,
     socket_path: PathBuf,
     lang: LangPack,
-    autostart: bool,
     attach_only: bool,
+    explicit_language: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let live_sock = find_live_socket(&socket_path);
-    if attach_only && live_sock.is_none() {
-        return Err(format!(
-            "LocalBro daemon not found (checked {} and /run/localbro/localbro.sock)",
-            socket_path.display()
-        )
-        .into());
-    }
+    let live_sock = if attach_only {
+        Some(require_live_socket(&socket_path, &lang.console_text)?)
+    } else {
+        find_live_socket(&socket_path)
+    };
     let connected = live_sock.is_some();
+    let autostart = settings.auto_start;
     let mut backend = BrokerBackend {
         socket_path: live_sock.unwrap_or_else(|| socket_path.clone()),
         connected,
         running: false,
     };
+    let requested_language =
+        (connected && explicit_language).then(|| (settings.language.clone(), lang.clone()));
     let mut state = TuiState::new(settings, config_path, runtime_dir, socket_path, lang);
     if connected {
         state.poll_backend(&mut backend);
         state.status_line = state.lang.status_daemon_connected.clone();
+        if let Some((code, lang)) = requested_language {
+            state.set_language(&backend, code, lang);
+        }
     } else if autostart {
         state.start_broker(&mut backend);
     }

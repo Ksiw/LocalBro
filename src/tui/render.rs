@@ -13,13 +13,13 @@ use crate::config::BrokerBindMode;
 use crate::file_picker::draw_file_picker_modal;
 
 use super::render_modals::{draw_kill_daemon_confirm_modal, draw_quit_confirm_modal};
+use super::state::TuiState;
 use super::tabs::{
     draw_about_tab, draw_console_tab, draw_help_tab, draw_server_tab, draw_sysinfo_tab,
     draw_users_tab,
 };
-use super::{format_bytes, format_uptime, BrokerBackend, MouseAction, Tab};
-use super::state::TuiState;
 use super::THEME;
+use super::{format_bytes, format_uptime, BrokerBackend, MouseAction, Tab};
 
 pub(super) fn draw_ui(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend) {
     state.click_targets.clear();
@@ -71,7 +71,11 @@ pub(super) fn draw_ui(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerB
 
 fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend, area: Rect) {
     let running = backend.is_running();
-    let remote_tag = if backend.is_connected() { "[DAEMON] " } else { "" };
+    let remote_tag = if backend.is_connected() {
+        format!("[{}] ", state.lang.console_text.daemon_label)
+    } else {
+        String::new()
+    };
     let dirty_mark = if state.dirty { "*" } else { "" };
     let tabs_data = [
         (Tab::SysInfo, state.lang.tab_sysinfo.as_str()),
@@ -94,7 +98,10 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
             dirty_mark
         )
     } else {
-        format!(" {remote_tag}● {}{} ", state.lang.status_stopped, dirty_mark)
+        format!(
+            " {remote_tag}● {}{} ",
+            state.lang.status_stopped, dirty_mark
+        )
     };
     let exit_clean = state
         .lang
@@ -117,9 +124,15 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
     let daemon_x = exit_x.saturating_sub(daemon_w + 1);
     if area.left() + 1 + tabs_total_w + (Span::raw(&status_text).width() as u16) + 1 >= daemon_x {
         status_text = if running {
-            format!(" {remote_tag}● {}{} ", state.lang.status_running, dirty_mark)
+            format!(
+                " {remote_tag}● {}{} ",
+                state.lang.status_running, dirty_mark
+            )
         } else {
-            format!(" {remote_tag}● {}{} ", state.lang.status_stopped, dirty_mark)
+            format!(
+                " {remote_tag}● {}{} ",
+                state.lang.status_stopped, dirty_mark
+            )
         };
     }
     if area.left() + 1 + tabs_total_w + (Span::raw(&status_text).width() as u16) + 1 >= daemon_x {
@@ -240,10 +253,7 @@ fn draw_header(f: &mut Frame, state: &mut TuiState, backend: &mut BrokerBackend,
             MouseAction::StartDaemon
         },
     );
-    state.add_click_target(
-        Rect::new(exit_x, area.y, exit_w, 3),
-        MouseAction::QuitApp,
-    );
+    state.add_click_target(Rect::new(exit_x, area.y, exit_w, 3), MouseAction::QuitApp);
 }
 
 fn draw_metrics_bar(f: &mut Frame, state: &TuiState, area: Rect) {
@@ -254,7 +264,10 @@ fn draw_metrics_bar(f: &mut Frame, state: &TuiState, area: Rect) {
     };
     let line = Line::from(vec![
         Span::styled(
-            format!(" Bind: {bind_ip}:{} ", state.settings.mqtt_port),
+            format!(
+                " {}: {bind_ip}:{} ",
+                state.lang.sys_tcp, state.settings.mqtt_port
+            ),
             Style::default().fg(THEME.text_light),
         ),
         Span::styled(
@@ -262,7 +275,14 @@ fn draw_metrics_bar(f: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(THEME.text_dim),
         ),
         Span::styled(
-            format!("{} (max {}, total {}) ", m.clients_now, m.clients_max, m.clients_total),
+            format!(
+                "{} ({} {}, {} {}) ",
+                m.clients_now,
+                state.lang.console_text.max_label,
+                m.clients_max,
+                state.lang.sys_users_fmt_total,
+                m.clients_total
+            ),
             Style::default().fg(THEME.highlight),
         ),
         Span::styled(
@@ -270,7 +290,10 @@ fn draw_metrics_bar(f: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(THEME.text_dim),
         ),
         Span::styled(
-            format!("↓{:.0}/s ({}) ↑{:.0}/s ({}) ", m.in_per_sec, m.msgs_in, m.out_per_sec, m.msgs_out),
+            format!(
+                "↓{:.0}/s ({}) ↑{:.0}/s ({}) ",
+                m.in_per_sec, m.msgs_in, m.out_per_sec, m.msgs_out
+            ),
             Style::default().fg(THEME.text_main),
         ),
         Span::styled(
@@ -278,7 +301,11 @@ fn draw_metrics_bar(f: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(THEME.text_dim),
         ),
         Span::styled(
-            format!("↓{} ↑{}", format_bytes(m.bytes_in), format_bytes(m.bytes_out)),
+            format!(
+                "↓{} ↑{}",
+                format_bytes(m.bytes_in),
+                format_bytes(m.bytes_out)
+            ),
             Style::default().fg(THEME.text_light),
         ),
     ]);

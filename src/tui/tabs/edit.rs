@@ -5,7 +5,12 @@ use crate::i18n::LangPack;
 
 use super::super::{BrokerBackend, EditTarget, TuiState};
 
-pub(crate) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: String) {
+pub(crate) fn apply_path_choice(
+    state: &mut TuiState,
+    backend: &BrokerBackend,
+    target: EditTarget,
+    path: String,
+) {
     match target {
         EditTarget::StorageDir => {
             state.settings.storage_dir = (!path.trim().is_empty()).then_some(path);
@@ -28,7 +33,11 @@ pub(crate) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: 
             state.dirty = true;
         }
         EditTarget::ImportUsers => {
-            match import_users_from_file(std::path::Path::new(&path), &mut state.settings.users) {
+            match import_users_from_file(
+                std::path::Path::new(&path),
+                &mut state.settings.users,
+                &state.lang.console_text,
+            ) {
                 Ok(count) => {
                     state.dirty = true;
                     state.status_line = format!("{}: {count}", state.lang.status_users_imported);
@@ -36,14 +45,12 @@ pub(crate) fn apply_path_choice(state: &mut TuiState, target: EditTarget, path: 
                 Err(e) => state.status_line = e,
             }
         }
-        EditTarget::LanguageFile => match LangPack::load(&path) {
-            Ok(pack) => {
-                state.lang = pack;
-                state.settings.language = path;
-                state.dirty = true;
-                state.status_line = state.lang.status_lang_loaded.clone();
+        EditTarget::LanguageFile => match LangPack::load_for(&path, &state.lang.console_text) {
+            Ok(pack) => state.set_language(backend, path, pack),
+            Err(e) => {
+                state.status_line =
+                    crate::i18n::message(&state.lang.console_text.language_failed, &e)
             }
-            Err(e) => state.status_line = e,
         },
         _ => {}
     }
@@ -170,14 +177,21 @@ pub(in crate::tui) fn apply_edit(
                         state.status_line =
                             format!("{} {}", state.lang.users_password_updated, user.username);
                     }
-                    Err(e) => state.status_line = e,
+                    Err(e) => {
+                        let text = &state.lang.console_text;
+                        state.status_line = text.diagnostic(&text.password_hash_failed, e);
+                    }
                 }
             }
         }
-        EditTarget::ImportUsers => apply_path_choice(state, EditTarget::ImportUsers, value),
-        EditTarget::LanguageFile => apply_path_choice(state, EditTarget::LanguageFile, value),
+        EditTarget::ImportUsers => {
+            apply_path_choice(state, backend, EditTarget::ImportUsers, value)
+        }
+        EditTarget::LanguageFile => {
+            apply_path_choice(state, backend, EditTarget::LanguageFile, value)
+        }
     }
-    let _ = backend.sync_settings(&state.settings);
+    let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
 }
 
 fn parse_port(raw: &str, target: &mut u16, dirty: &mut bool, status: &mut String, lang: &LangPack) {
