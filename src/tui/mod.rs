@@ -23,7 +23,7 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 
 use crate::config::StandaloneBrokerConfig;
-use crate::daemon_ctl::{find_live_socket, require_live_socket};
+use crate::daemon_ctl::{find_interactive_socket, require_live_socket};
 use crate::i18n::LangPack;
 
 mod backend;
@@ -174,7 +174,7 @@ pub fn run_tui(
     let live_sock = if attach_only {
         Some(require_live_socket(&socket_path, &lang.console_text)?)
     } else {
-        find_live_socket(&socket_path)
+        find_interactive_socket(&socket_path, &lang.console_text)?
     };
     let connected = live_sock.is_some();
     let autostart = settings.auto_start;

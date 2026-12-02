@@ -19,6 +19,7 @@ LICENSE_MIT="${ROOT_DIR}/LICENSE-MIT"
 LICENSE_APACHE="${ROOT_DIR}/LICENSE-APACHE"
 MQTT5_LICENSE="${ROOT_DIR}/third_party/mqtt5/LICENSE-MIT"
 SERVICE_SETUP="${ROOT_DIR}/packaging/linux/configure-service.sh"
+SERVICE_CONTROL_ACCESS="${ROOT_DIR}/packaging/linux/grant-control-access.sh"
 NOTICES_FILE="${ROOT_DIR}/THIRD_PARTY_NOTICES.txt"
 LINUX_X86_64_TARGET="x86_64-unknown-linux-gnu"
 LINUX_ARM64_TARGET="aarch64-unknown-linux-gnu"
@@ -81,6 +82,7 @@ require_packaging_assets() {
   [[ -f "${LICENSE_MIT}" && -f "${LICENSE_APACHE}" ]] || fail "Missing project licenses"
   [[ -f "${MQTT5_LICENSE}" ]] || fail "Missing mqtt5 license: ${MQTT5_LICENSE}"
   [[ -f "${SERVICE_SETUP}" ]] || fail "Missing service setup script: ${SERVICE_SETUP}"
+  [[ -f "${SERVICE_CONTROL_ACCESS}" ]] || fail "Missing control access script: ${SERVICE_CONTROL_ACCESS}"
   [[ -f "${NOTICES_FILE}" ]] || fail "Missing notices file: ${NOTICES_FILE}"
 }
 
@@ -145,6 +147,7 @@ stage_rootfs() {
   install -m 0644 "${LICENSE_MIT}" "${LICENSE_APACHE}" "${root}/usr/share/doc/${APP_ID}/"
   install -m 0644 "${MQTT5_LICENSE}" "${root}/usr/share/doc/${APP_ID}/LICENSE-mqtt5-MIT"
   install -Dm 0755 "${SERVICE_SETUP}" "${root}/usr/lib/${APP_ID}/configure-service"
+  install -Dm 0755 "${SERVICE_CONTROL_ACCESS}" "${root}/usr/lib/${APP_ID}/grant-control-access"
   install -m 0644 "${NOTICES_FILE}" "${root}/usr/share/doc/${APP_ID}/THIRD_PARTY_NOTICES.txt"
   install -m 0644 "${SERVICE_FILE}" "${root}${systemd_dir}/${APP_ID}.service"
 }

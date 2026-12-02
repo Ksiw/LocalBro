@@ -7,6 +7,22 @@ if ! id localbro >/dev/null 2>&1; then
 fi
 group=$(id -gn localbro)
 install -d -o localbro -g "$group" -m 0700 /var/lib/localbro
+# Remember the account that authorized the package installation. An unattended
+# first install leaves the socket accessible only to the daemon and root.
+installer_uid=${SUDO_UID:-${PKEXEC_UID:-}}
+control_owner=/var/lib/localbro-access/control-owner
+case "$installer_uid" in
+    '' | *[!0-9]* | 0) ;;
+    *)
+        if [ ! -e "$control_owner" ]; then
+            installer=$(getent passwd "$installer_uid" | cut -d: -f1)
+            if [ -n "$installer" ] && [ "$(id -u "$installer")" = "$installer_uid" ]; then
+                install -d -o root -g root -m 0755 /var/lib/localbro-access
+                (umask 022; printf '%s %s\n' "$installer" "$installer_uid" > "$control_owner")
+            fi
+        fi
+        ;;
+esac
 # Keep the old configuration in /etc for rollback. Stage outside the service
 # account's writable directory before moving the copy into place.
 if [ ! -e /var/lib/localbro/broker.json ] && [ -f /etc/localbro/broker.json ]; then

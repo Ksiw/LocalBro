@@ -21,6 +21,9 @@ use crate::i18n::{message, ConsoleText, LangPack};
 use crate::metrics::{MetricsCollector, TelemetrySnapshot};
 use crate::runner::BrokerController;
 
+#[cfg(unix)]
+const SYSTEM_CONTROL_SOCKET: &str = "/run/localbro/localbro.sock";
+
 #[derive(Serialize, Deserialize)]
 pub enum CtlRequest {
     Ping,
@@ -87,7 +90,7 @@ pub fn find_live_socket(preferred: &Path) -> Option<PathBuf> {
     }
     #[cfg(unix)]
     {
-        let sys_sock = Path::new("/run/localbro/localbro.sock");
+        let sys_sock = Path::new(SYSTEM_CONTROL_SOCKET);
         if preferred != sys_sock && daemon_is_alive(sys_sock) {
             return Some(sys_sock.to_path_buf());
         }
@@ -96,7 +99,7 @@ pub fn find_live_socket(preferred: &Path) -> Option<PathBuf> {
 }
 
 pub fn require_live_socket(preferred: &Path, text: &ConsoleText) -> Result<PathBuf, String> {
-    if let Some(path) = find_live_socket(preferred) {
+    if let Some(path) = find_interactive_socket(preferred, text)? {
         return Ok(path);
     }
     match send_request_unix(preferred, &CtlRequest::Ping, text)
@@ -106,6 +109,28 @@ pub fn require_live_socket(preferred: &Path, text: &ConsoleText) -> Result<PathB
         CtlResponse::Err(error) => Err(error),
         _ => Err(text.unexpected_response.clone()),
     }
+}
+
+pub(crate) fn find_interactive_socket(
+    preferred: &Path,
+    text: &ConsoleText,
+) -> Result<Option<PathBuf>, String> {
+    let found = find_live_socket(preferred);
+    #[cfg(unix)]
+    if found.is_none() && preferred == default_socket_path() {
+        use std::io::ErrorKind;
+        use std::os::unix::net::UnixStream;
+
+        if let Err(error) = UnixStream::connect(SYSTEM_CONTROL_SOCKET) {
+            if error.kind() == ErrorKind::PermissionDenied {
+                let reason = message(&text.control_connect_failed, text.io_error(&error));
+                return Err(format!("{SYSTEM_CONTROL_SOCKET}: {reason}"));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = text;
+    Ok(found)
 }
 
 pub struct DaemonSharedState {

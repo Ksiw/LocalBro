@@ -62,7 +62,9 @@ Download the latest Linux packages and Windows installer from **[LocalBro Releas
 | **Linux RPM (`x86_64`)** | `localbro-*.x86_64.rpm` | `sudo dnf install ./localbro-*.x86_64.rpm` |
 | **Arch Linux (`x86_64`)** | `localbro-*.pkg.tar.zst` | `sudo pacman -U localbro-*.pkg.tar.zst` |
 
-Fresh installs leave the system service stopped. To enable it, run `sudo systemctl enable --now localbro.service`. The service runs as `localbro`, listens on loopback with a fresh configuration, and stores its configuration and data in `/var/lib/localbro`. An upgrade copies an existing `/etc/localbro/broker.json` if the new configuration is missing. Use `sudo localbro ctl status` to inspect the system service. If the old version stored retained messages in its temporary directory, stop both versions and restore trusted retained data to `/var/lib/localbro/data/storage` as user `localbro`. An explicit `storage_dir` in the configuration still takes precedence.
+Run `localbro` to open the terminal interface. For a broker that runs in the background as a system service, enable it with `sudo systemctl enable --now localbro.service`. Linux package installation via `sudo` grants the installing account access to the service's control socket. That account can use `localbro` or `localbro ctl status` to control the service from the same terminal or an SSH session. Access to the system socket is limited to the installing account, the service account, and root.
+
+The service runs as `localbro`, listens on loopback with a fresh configuration, and stores its configuration and data in `/var/lib/localbro`. An upgrade copies an existing `/etc/localbro/broker.json` if the new configuration is missing. If the old version stored retained messages in its temporary directory, stop both versions and restore trusted retained data to `/var/lib/localbro/data/storage` as user `localbro`. An explicit `storage_dir` in the configuration still takes precedence.
 
 Linux release packages are built on Ubuntu 24.04 and target glibc 2.39 or newer. On older systems, build from source.
 

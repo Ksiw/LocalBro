@@ -24,7 +24,7 @@ Version: ${version}
 Section: net
 Priority: optional
 Architecture: ${arch}
-Depends: libc6 (>= ${glibc_version}), libgcc-s1, passwd, util-linux
+Depends: libc6 (>= ${glibc_version}), libgcc-s1, passwd, util-linux, acl
 Maintainer: ${MAINTAINER}
 Description: ${DISPLAY_NAME}
  ${DESCRIPTION}
@@ -72,6 +72,7 @@ License:        ${LICENSE_NAME}
 URL:            ${URL}
 Source0:        %{name}-%{version}.tar.gz
 Requires(post): shadow-utils, util-linux
+Requires:       acl
 BuildArch:      ${arch}
 
 %description
@@ -103,6 +104,7 @@ fi
 /usr/share/doc/${APP_ID}/LICENSE-APACHE
 /usr/share/doc/${APP_ID}/LICENSE-mqtt5-MIT
 /usr/lib/${APP_ID}/configure-service
+/usr/lib/${APP_ID}/grant-control-access
 /usr/share/doc/${APP_ID}/THIRD_PARTY_NOTICES.txt
 /usr/lib/systemd/system/${APP_ID}.service
 EOF
@@ -161,6 +163,7 @@ arch = ${package_arch}
 license = ${LICENSE_NAME}
 depend = shadow
 depend = util-linux
+depend = acl
 EOF
   (
     cd "${pkg_root}"

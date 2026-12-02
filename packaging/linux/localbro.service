@@ -17,6 +17,7 @@ PrivateTmp=yes
 ProtectSystem=full
 ProtectHome=read-only
 ExecStart=/usr/bin/localbro --headless --config /var/lib/localbro/broker.json --socket /run/localbro/localbro.sock
+ExecStartPost=-/usr/lib/localbro/grant-control-access
 Restart=on-failure
 RestartSec=3
 

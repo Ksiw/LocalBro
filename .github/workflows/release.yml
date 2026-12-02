@@ -30,7 +30,7 @@ jobs:
       - name: Install package tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 nsis rpm fakeroot zstd
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 nsis rpm fakeroot zstd acl
       - name: Verify version and build packages
         shell: bash
         run: |
@@ -71,7 +71,12 @@ jobs:
           for attempt in {1..30}; do
             if ss -ltnH 'sport = :1883' | awk '{print $4}' | grep -Fxq '127.0.0.1:1883'; then
               test "$(sudo systemctl show localbro.service --property=User --value)" = "localbro"
-              sudo localbro ctl status
+              localbro ctl status
+              python3 scripts/check_package_tui.py 1883
+              if sudo -u nobody localbro ctl --socket /run/localbro/localbro.sock status; then
+                echo "Unrelated accounts must not have access to the system broker" >&2
+                exit 1
+              fi
               exit 0
             fi
             sleep 1
