@@ -105,6 +105,18 @@ cargo build --release --locked
 cargo test --locked
 ```
 
+### Reproducing the MQTT throughput test
+
+On Linux, install Python 3.8+ and the Rust/Cargo toolchain required by this repository. From the root of the LocalBro checkout, run:
+
+```bash
+python3 scripts/benchmark_mqtt.py
+```
+
+The script builds LocalBro and the load generator in release mode, then starts a temporary broker on `127.0.0.1`. Each rate is measured for 180 seconds after warm-up, with 64 publisher/subscriber pairs, MQTT 5, QoS 0, and 16 Tokio workers in the MQTT runtime and in the generator. To run a single rate, add `--rates 900000`.
+
+`RESULT` reports send and delivery rates during the measurement, followed by totals after the queues settle. In `RESOURCES`, the CPU percentages refer to the whole machine. The broker and load generator share its CPU, so the result characterizes the machine and this workload together.
+
 ### License & Contacts
 
 - **License:** Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
@@ -179,6 +191,18 @@ localbro ctl shutdown
 cargo build --release --locked
 cargo test --locked
 ```
+
+### Как повторить замер производительности MQTT
+
+На Linux понадобятся Python 3.8+ и Rust с Cargo. Из корня репозитория LocalBro запустите:
+
+```bash
+python3 scripts/benchmark_mqtt.py
+```
+
+Скрипт соберёт LocalBro и генератор в режиме release и запустит временный экземпляр брокера на `127.0.0.1`. Каждая ступень длится 180 секунд после прогрева. В тесте работают 64 пары издатель–подписчик, MQTT 5 и QoS 0. У MQTT-цикла и генератора по 16 рабочих потоков Tokio. Для одной ступени добавьте `--rates 900000`.
+
+В строке `RESULT` указаны скорость отправки и доставки во время замера и итоговые счётчики после ожидания остатка. В `RESOURCES` загрузка каждого процесса указана в процентах от всей машины. Генератор и брокер работают на одном компьютере, поэтому результат относится к этому стенду и этой нагрузке.
 
 ### Лицензия и контакты
 
