@@ -243,6 +243,7 @@ pub struct MessageRouter {
     fanout_metrics: Arc<FanoutMetrics>,
     outbound_rates: parking_lot::RwLock<HashMap<String, OutboundRateState>>,
     max_outbound_rate: AtomicU32,
+    subscription_write_lock: parking_lot::Mutex<()>,
 }
 
 /// Information about a connected client
@@ -421,6 +422,7 @@ impl MessageRouter {
             fanout_metrics: Arc::new(FanoutMetrics::default()),
             outbound_rates: parking_lot::RwLock::new(HashMap::new()),
             max_outbound_rate: AtomicU32::new(0),
+            subscription_write_lock: parking_lot::Mutex::new(()),
         }
     }
 
@@ -451,6 +453,7 @@ impl MessageRouter {
             fanout_metrics: Arc::new(FanoutMetrics::default()),
             outbound_rates: parking_lot::RwLock::new(HashMap::new()),
             max_outbound_rate: AtomicU32::new(0),
+            subscription_write_lock: parking_lot::Mutex::new(()),
         }
     }
 
@@ -642,23 +645,26 @@ impl MessageRouter {
         self.outbound_rates.write().remove(client_id);
 
         {
-            let mut exact = (**self.exact_subscriptions.load()).clone();
-            for subs in exact.values_mut() {
-                subs.retain(|sub| sub.client_id != client_id);
+            let _sub_guard = self.subscription_write_lock.lock();
+            {
+                let mut exact = (**self.exact_subscriptions.load()).clone();
+                for subs in exact.values_mut() {
+                    subs.retain(|sub| sub.client_id != client_id);
+                }
+                exact.retain(|_, subs| !subs.is_empty());
+                self.exact_subscriptions.store(Arc::new(exact));
             }
-            exact.retain(|_, subs| !subs.is_empty());
-            self.exact_subscriptions.store(Arc::new(exact));
-        }
 
-        {
-            let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
-            for subs in wildcard.values_mut() {
-                subs.retain(|sub| sub.client_id != client_id);
+            {
+                let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
+                for subs in wildcard.values_mut() {
+                    subs.retain(|sub| sub.client_id != client_id);
+                }
+                wildcard.retain(|_, subs| !subs.is_empty());
+                self.wildcard_subscriptions
+                    .store(Arc::new(wildcard.clone()));
+                self.update_wildcard_index(&wildcard);
             }
-            wildcard.retain(|_, subs| !subs.is_empty());
-            self.wildcard_subscriptions
-                .store(Arc::new(wildcard.clone()));
-            self.update_wildcard_index(&wildcard);
         }
 
         debug!("Unregistered client: {}", client_id);
@@ -702,23 +708,26 @@ impl MessageRouter {
         }
 
         {
-            let mut exact = (**self.exact_subscriptions.load()).clone();
-            for subs in exact.values_mut() {
-                subs.retain(|sub| !stale.contains(&sub.client_id));
+            let _sub_guard = self.subscription_write_lock.lock();
+            {
+                let mut exact = (**self.exact_subscriptions.load()).clone();
+                for subs in exact.values_mut() {
+                    subs.retain(|sub| !stale.contains(&sub.client_id));
+                }
+                exact.retain(|_, subs| !subs.is_empty());
+                self.exact_subscriptions.store(Arc::new(exact));
             }
-            exact.retain(|_, subs| !subs.is_empty());
-            self.exact_subscriptions.store(Arc::new(exact));
-        }
 
-        {
-            let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
-            for subs in wildcard.values_mut() {
-                subs.retain(|sub| !stale.contains(&sub.client_id));
+            {
+                let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
+                for subs in wildcard.values_mut() {
+                    subs.retain(|sub| !stale.contains(&sub.client_id));
+                }
+                wildcard.retain(|_, subs| !subs.is_empty());
+                self.wildcard_subscriptions
+                    .store(Arc::new(wildcard.clone()));
+                self.update_wildcard_index(&wildcard);
             }
-            wildcard.retain(|_, subs| !subs.is_empty());
-            self.wildcard_subscriptions
-                .store(Arc::new(wildcard.clone()));
-            self.update_wildcard_index(&wildcard);
         }
 
         {
@@ -782,54 +791,58 @@ impl MessageRouter {
             flow_id,
         });
 
-        let is_new = if Self::has_wildcards(actual_filter) {
-            let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
-            let subs = wildcard.entry(actual_filter.to_string()).or_default();
-            let existing_pos = subs
-                .iter()
-                .position(|s| s.client_id == client_id && s.flow_id == flow_id);
-            let is_new = if let Some(pos) = existing_pos {
-                subs[pos] = subscription;
-                debug!(
-                    "Client {} updated wildcard subscription to {}",
-                    client_id, topic_filter
-                );
-                false
+        let is_new = {
+            let _sub_guard = self.subscription_write_lock.lock();
+            let is_new = if Self::has_wildcards(actual_filter) {
+                let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
+                let subs = wildcard.entry(actual_filter.to_string()).or_default();
+                let existing_pos = subs
+                    .iter()
+                    .position(|s| s.client_id == client_id && s.flow_id == flow_id);
+                let is_new = if let Some(pos) = existing_pos {
+                    subs[pos] = subscription;
+                    debug!(
+                        "Client {} updated wildcard subscription to {}",
+                        client_id, topic_filter
+                    );
+                    false
+                } else {
+                    subs.push(subscription);
+                    debug!(
+                        "Client {} subscribed to wildcard {}",
+                        client_id, topic_filter
+                    );
+                    true
+                };
+                self.wildcard_subscriptions
+                    .store(Arc::new(wildcard.clone()));
+                self.update_wildcard_index(&wildcard);
+                is_new
             } else {
-                subs.push(subscription);
-                debug!(
-                    "Client {} subscribed to wildcard {}",
-                    client_id, topic_filter
-                );
-                true
+                let mut exact = (**self.exact_subscriptions.load()).clone();
+                let subs = exact.entry(actual_filter.to_string()).or_default();
+                let existing_pos = subs
+                    .iter()
+                    .position(|s| s.client_id == client_id && s.flow_id == flow_id);
+                let is_new = if let Some(pos) = existing_pos {
+                    subs[pos] = subscription;
+                    debug!(
+                        "Client {} updated subscription to {}",
+                        client_id, topic_filter
+                    );
+                    false
+                } else {
+                    subs.push(subscription);
+                    debug!("Client {} subscribed to {}", client_id, topic_filter);
+                    true
+                };
+                self.exact_subscriptions.store(Arc::new(exact));
+                is_new
             };
-            self.wildcard_subscriptions
-                .store(Arc::new(wildcard.clone()));
-            self.update_wildcard_index(&wildcard);
-            is_new
-        } else {
-            let mut exact = (**self.exact_subscriptions.load()).clone();
-            let subs = exact.entry(actual_filter.to_string()).or_default();
-            let existing_pos = subs
-                .iter()
-                .position(|s| s.client_id == client_id && s.flow_id == flow_id);
-            let is_new = if let Some(pos) = existing_pos {
-                subs[pos] = subscription;
-                debug!(
-                    "Client {} updated subscription to {}",
-                    client_id, topic_filter
-                );
-                false
-            } else {
-                subs.push(subscription);
-                debug!("Client {} subscribed to {}", client_id, topic_filter);
-                true
-            };
-            self.exact_subscriptions.store(Arc::new(exact));
+
+            self.rebuild_bitmasks();
             is_new
         };
-
-        self.rebuild_bitmasks();
 
         if let Some(group) = share_group {
             let mut counters = self.share_group_counters.write().await;
@@ -849,28 +862,32 @@ impl MessageRouter {
     ) -> bool {
         let (actual_filter, _) = parse_shared_subscription(topic_filter);
 
-        let res = if Self::has_wildcards(actual_filter) {
-            let mut subs_map = (**self.wildcard_subscriptions.load()).clone();
-            let removed =
-                Self::remove_subscription(&mut subs_map, actual_filter, client_id, flow_id);
-            self.wildcard_subscriptions
-                .store(Arc::new(subs_map.clone()));
-            self.update_wildcard_index(&subs_map);
-            if removed {
-                debug!("Client {} unsubscribed from {}", client_id, topic_filter);
-            }
-            removed
-        } else {
-            let mut subs_map = (**self.exact_subscriptions.load()).clone();
-            let removed =
-                Self::remove_subscription(&mut subs_map, actual_filter, client_id, flow_id);
-            self.exact_subscriptions.store(Arc::new(subs_map));
-            if removed {
-                debug!("Client {} unsubscribed from {}", client_id, topic_filter);
-            }
-            removed
+        let res = {
+            let _sub_guard = self.subscription_write_lock.lock();
+            let res = if Self::has_wildcards(actual_filter) {
+                let mut subs_map = (**self.wildcard_subscriptions.load()).clone();
+                let removed =
+                    Self::remove_subscription(&mut subs_map, actual_filter, client_id, flow_id);
+                self.wildcard_subscriptions
+                    .store(Arc::new(subs_map.clone()));
+                self.update_wildcard_index(&subs_map);
+                if removed {
+                    debug!("Client {} unsubscribed from {}", client_id, topic_filter);
+                }
+                removed
+            } else {
+                let mut subs_map = (**self.exact_subscriptions.load()).clone();
+                let removed =
+                    Self::remove_subscription(&mut subs_map, actual_filter, client_id, flow_id);
+                self.exact_subscriptions.store(Arc::new(subs_map));
+                if removed {
+                    debug!("Client {} unsubscribed from {}", client_id, topic_filter);
+                }
+                removed
+            };
+            self.rebuild_bitmasks();
+            res
         };
-        self.rebuild_bitmasks();
         res
     }
 
@@ -878,34 +895,37 @@ impl MessageRouter {
         let mut removed_filters = Vec::new();
 
         {
-            let mut exact = (**self.exact_subscriptions.load()).clone();
-            for (filter, subs) in exact.iter_mut() {
-                let before = subs.len();
-                subs.retain(|sub| !(sub.client_id == client_id && sub.flow_id == Some(flow_id)));
-                if subs.len() < before {
-                    removed_filters.push(filter.clone());
+            let _sub_guard = self.subscription_write_lock.lock();
+            {
+                let mut exact = (**self.exact_subscriptions.load()).clone();
+                for (filter, subs) in exact.iter_mut() {
+                    let before = subs.len();
+                    subs.retain(|sub| !(sub.client_id == client_id && sub.flow_id == Some(flow_id)));
+                    if subs.len() < before {
+                        removed_filters.push(filter.clone());
+                    }
                 }
+                exact.retain(|_, subs| !subs.is_empty());
+                self.exact_subscriptions.store(Arc::new(exact));
             }
-            exact.retain(|_, subs| !subs.is_empty());
-            self.exact_subscriptions.store(Arc::new(exact));
-        }
 
-        {
-            let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
-            for (filter, subs) in wildcard.iter_mut() {
-                let before = subs.len();
-                subs.retain(|sub| !(sub.client_id == client_id && sub.flow_id == Some(flow_id)));
-                if subs.len() < before {
-                    removed_filters.push(filter.clone());
+            {
+                let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
+                for (filter, subs) in wildcard.iter_mut() {
+                    let before = subs.len();
+                    subs.retain(|sub| !(sub.client_id == client_id && sub.flow_id == Some(flow_id)));
+                    if subs.len() < before {
+                        removed_filters.push(filter.clone());
+                    }
                 }
+                wildcard.retain(|_, subs| !subs.is_empty());
+                self.wildcard_subscriptions
+                    .store(Arc::new(wildcard.clone()));
+                self.update_wildcard_index(&wildcard);
             }
-            wildcard.retain(|_, subs| !subs.is_empty());
-            self.wildcard_subscriptions
-                .store(Arc::new(wildcard.clone()));
-            self.update_wildcard_index(&wildcard);
-        }
 
-        self.rebuild_bitmasks();
+            self.rebuild_bitmasks();
+        }
 
         if !removed_filters.is_empty() {
             debug!(
