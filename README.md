@@ -115,6 +115,22 @@ cargo build --release --locked
 cargo test --locked
 ```
 
+### Performance comparison
+
+Delivered messages per second in a 180-second TCP test per QoS mode:
+
+| Broker | QoS 0 | QoS 1 | QoS 2 |
+|---|---:|---:|---:|
+| **LocalBro 0.7.18** | **4,121,614** | **1,024,306** | **585,300** |
+| FlashMQ | 4,519,222 | 855,816 | 508,306 |
+| Mochi MQTT 2.7.9 | 1,035,760 | 525,736 | 317,140 |
+| Rumqttd 0.20.0 | 71,631 | 533,776 | 461,988 |
+| NanoMQ 0.25.7 | 114,341 | 145,186 | 85,660 |
+| EMQX 5.8.6 | 329,637 | 105,232 | 69,126 |
+| Mosquitto 2.0.18 | 141,508 | 37,452 | 17,612 |
+
+The broker ran on an AMD Ryzen 7 7730U; the load generator ran on an Orange Pi 5 Max over 1 Gbps Ethernet. The workload used MQTT 3.1.1, 64 publisher/subscriber pairs, 16-byte payloads, and no authentication or disk persistence. FlashMQ QoS 0 reached the receiver/network limit and delivered fewer messages than published; configurations and delivery rates differ between brokers. Latency, CPU, memory, configuration details and limitations are documented in the [full Habr article](https://habr.com/ru/articles/1117110/). The load generator and reproduction script are available in [mqtt_bench_rs](https://github.com/Ksiw/mqtt-bench-rs).
+
 ### Reproducing the MQTT throughput test
 
 On Linux, install Python 3.8+ and the Rust/Cargo toolchain required by this repository. From the root of the LocalBro checkout, run:
@@ -211,6 +227,22 @@ localbro ctl shutdown
 cargo build --release --locked
 cargo test --locked
 ```
+
+### Сравнение производительности
+
+Доставлено сообщений в секунду при тестировании по TCP в течение 180 секунд на каждый режим QoS:
+
+| Broker | QoS 0 | QoS 1 | QoS 2 |
+|---|---:|---:|---:|
+| **LocalBro 0.7.18** | **4,121,614** | **1,024,306** | **585,300** |
+| FlashMQ | 4,519,222 | 855,816 | 508,306 |
+| Mochi MQTT 2.7.9 | 1,035,760 | 525,736 | 317,140 |
+| Rumqttd 0.20.0 | 71,631 | 533,776 | 461,988 |
+| NanoMQ 0.25.7 | 114,341 | 145,186 | 85,660 |
+| EMQX 5.8.6 | 329,637 | 105,232 | 69,126 |
+| Mosquitto 2.0.18 | 141,508 | 37,452 | 17,612 |
+
+Брокер работал на AMD Ryzen 7 7730U, генератор нагрузки — на Orange Pi 5 Max; сеть — Ethernet 1 Гбит/с. Нагрузка: MQTT 3.1.1, 64 пары издатель–подписчик, сообщения по 16 байт, без авторизации и дисковой персистентности. В тесте FlashMQ QoS 0 достигнут предел приёмника/сети, доставлено меньше сообщений, чем отправлено; конфигурации и доля доставки у брокеров различаются. Задержки, CPU, память, настройки и ограничения описаны в [статье на Хабре](https://habr.com/ru/articles/1117110/). Генератор нагрузки и скрипт воспроизведения доступны в [mqtt_bench_rs](https://github.com/Ksiw/mqtt-bench-rs).
 
 ### Как повторить замер производительности MQTT
 
