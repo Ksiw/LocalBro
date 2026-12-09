@@ -55,6 +55,16 @@ Download the latest Linux packages and Windows installer from **[LocalBro Releas
 
 #### Linux
 
+**One-line install (Debian, Ubuntu, Armbian, Fedora, Arch):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ksiw/LocalBro/main/scripts/install.sh | sh
+```
+
+The script detects your architecture and package manager (`apt`, `dnf`/`yum`, or `pacman`), verifies the package SHA-256 checksum against `release.json`, and installs the latest release.
+
+**Manual package install:**
+
 | Platform | Package | Install |
 |---|---|---|
 | **Debian / Ubuntu (`x86_64`)** | `localbro_*_amd64.deb` | `sudo apt install ./localbro_*_amd64.deb` |
@@ -143,6 +153,16 @@ The script builds LocalBro and the load generator in release mode, then starts a
 Свежие пакеты для Linux и установщик для Windows доступны в разделе **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** и на сайте **[mqtt-control-rs.ru/ru/localbro](https://mqtt-control-rs.ru/ru/localbro)**.
 
 #### Linux
+
+**Установка одной командой (Debian, Ubuntu, Armbian, Fedora, Arch):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ksiw/LocalBro/main/scripts/install.sh | sh
+```
+
+Скрипт сам определяет архитектуру и пакетный менеджер (`apt`, `dnf`/`yum` или `pacman`), проверяет контрольную сумму SHA-256 по `release.json` и устанавливает свежий релиз.
+
+**Ручная установка пакета:**
 
 | Платформа | Пакет | Установка |
 |---|---|---|
