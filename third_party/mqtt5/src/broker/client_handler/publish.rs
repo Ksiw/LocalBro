@@ -30,51 +30,93 @@ use super::{ClientHandler, InflightPublish};
 impl ClientHandler {
     pub(super) async fn send_routable_batch(
         &mut self,
-        messages: Vec<RoutableMessage>,
+        messages: &mut Vec<RoutableMessage>,
     ) -> Result<()> {
         #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
         if self.quic_connection.is_some() {
-            for message in messages {
+            for message in messages.drain(..) {
                 self.send_routable(message).await?;
             }
             return Ok(());
         }
 
-        let mut encoded = BytesMut::with_capacity(64 * 1024);
-        let mut sent_payload_sizes = Vec::with_capacity(messages.len());
+        let mut encoded = std::mem::take(&mut self.batch_buffer);
+        encoded.clear();
+        let mut sent_payload_sizes = std::mem::take(&mut self.batch_payload_sizes);
+        sent_payload_sizes.clear();
 
-        for message in messages {
-            if message.publish.qos != QoS::AtMostOnce {
-                self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
-                    .await?;
-                self.send_routable(message).await?;
-                continue;
-            }
+        let res = async {
+            for message in messages.drain(..) {
+                let mut publish = message.publish;
+                if publish.qos != QoS::AtMostOnce {
+                    if self.outbound_inflight.len() >= usize::from(self.client_receive_maximum) {
+                        if let Some(ref storage) = self.storage {
+                            let client_id = self.client_id.as_ref().unwrap();
+                            let queued_msg = QueuedMessage::new(
+                                publish.clone(),
+                                client_id.clone(),
+                                publish.qos,
+                                None,
+                            );
+                            storage.queue_message(queued_msg).await?;
+                        }
+                        continue;
+                    }
 
-            let payload_size = message.publish.payload.len();
-            self.write_buffer.clear();
-            encode_packet_to_buffer(&Packet::Publish(message.publish), &mut self.write_buffer)?;
-            if let Some(max) = self.client_max_packet_size {
-                if self.write_buffer.len() > max as usize {
-                    debug!(
-                        packet_size = self.write_buffer.len(),
-                        max_packet_size = max,
-                        "Discarding PUBLISH exceeding client Maximum Packet Size"
-                    );
-                    continue;
+                    if publish.packet_id.is_none() {
+                        publish.packet_id = Some(self.next_packet_id());
+                    }
+
+                    if let Some(packet_id) = publish.packet_id {
+                        self.outbound_inflight.insert(packet_id, publish.clone());
+                        if publish.qos == QoS::ExactlyOnce && self.should_persist_inflight() {
+                            if let Some(ref storage) = self.storage {
+                                let inflight = InflightMessage::from_publish(
+                                    &publish,
+                                    self.client_id.as_ref().unwrap().clone(),
+                                    InflightDirection::Outbound,
+                                    InflightPhase::AwaitingPubrec,
+                                );
+                                if let Err(e) = storage.store_inflight_message(inflight).await {
+                                    debug!("failed to persist outbound inflight {packet_id}: {e}");
+                                }
+                            }
+                        }
+                    }
                 }
+
+                let payload_size = publish.payload.len();
+                self.write_buffer.clear();
+                encode_packet_to_buffer(&Packet::Publish(publish), &mut self.write_buffer)?;
+                if let Some(max) = self.client_max_packet_size {
+                    if self.write_buffer.len() > max as usize {
+                        debug!(
+                            packet_size = self.write_buffer.len(),
+                            max_packet_size = max,
+                            "Discarding PUBLISH exceeding client Maximum Packet Size"
+                        );
+                        continue;
+                    }
+                }
+
+                if !encoded.is_empty() && encoded.len() + self.write_buffer.len() > 256 * 1024 {
+                    self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
+                        .await?;
+                }
+                encoded.extend_from_slice(&self.write_buffer);
+                sent_payload_sizes.push(payload_size);
             }
 
-            if !encoded.is_empty() && encoded.len() + self.write_buffer.len() > 256 * 1024 {
-                self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
-                    .await?;
-            }
-            encoded.extend_from_slice(&self.write_buffer);
-            sent_payload_sizes.push(payload_size);
+            self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
+                .await
         }
+        .await;
 
-        self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
-            .await
+        encoded.clear();
+        sent_payload_sizes.clear();
+        self.batch_buffer = encoded;
+        self.batch_payload_sizes = sent_payload_sizes;
+        res
     }
 
     async fn flush_qos0_batch(
@@ -156,8 +198,10 @@ impl ClientHandler {
             }
         }
 
-        publish.properties.inject_sender(self.user_id.as_deref());
-        publish.properties.inject_client_id(Some(&client_id));
+        if self.protocol_version == 5 {
+            publish.properties.inject_sender(self.user_id.as_deref());
+            publish.properties.inject_client_id(Some(&client_id));
+        }
 
         if !self
             .resource_monitor
@@ -268,26 +312,28 @@ impl ClientHandler {
 
                 let mut puback = PubAckPacket::new(publish.packet_id.unwrap());
                 puback.reason_code = ReasonCode::Success;
-                self.transport.write_packet(Packet::PubAck(puback)).await?;
+                self.write_ack_packet(Packet::PubAck(puback)).await?;
             }
             QoS::ExactlyOnce => {
                 let packet_id = publish.packet_id.unwrap();
-                if let Some(ref storage) = self.storage {
-                    let inflight = InflightMessage::from_publish(
-                        &publish,
-                        client_id.to_string(),
-                        InflightDirection::Inbound,
-                        InflightPhase::AwaitingPubrel,
-                    );
-                    if let Err(e) = storage.store_inflight_message(inflight).await {
-                        debug!("failed to persist inbound inflight {packet_id}: {e}");
+                if self.should_persist_inflight() {
+                    if let Some(ref storage) = self.storage {
+                        let inflight = InflightMessage::from_publish(
+                            &publish,
+                            client_id.to_string(),
+                            InflightDirection::Inbound,
+                            InflightPhase::AwaitingPubrel,
+                        );
+                        if let Err(e) = storage.store_inflight_message(inflight).await {
+                            debug!("failed to persist inbound inflight {packet_id}: {e}");
+                        }
                     }
                 }
                 self.inflight_publishes
                     .insert(packet_id, InflightPublish::Pending(publish));
                 let mut pubrec = PubRecPacket::new(packet_id);
                 pubrec.reason_code = ReasonCode::Success;
-                self.transport.write_packet(Packet::PubRec(pubrec)).await?;
+                self.write_ack_packet(Packet::PubRec(pubrec)).await?;
             }
         }
         Ok(())
@@ -523,19 +569,21 @@ impl ClientHandler {
 
     pub(super) async fn handle_puback(&mut self, puback: &PubAckPacket) {
         if self.outbound_inflight.remove(&puback.packet_id).is_some() {
-            if let Some(ref storage) = self.storage {
-                if let Err(e) = storage
-                    .remove_inflight_message(
-                        self.client_id.as_ref().unwrap(),
-                        puback.packet_id,
-                        InflightDirection::Outbound,
-                    )
-                    .await
-                {
-                    debug!(
-                        "failed to remove outbound inflight {}: {e}",
-                        puback.packet_id
-                    );
+            if self.should_persist_inflight() {
+                if let Some(ref storage) = self.storage {
+                    if let Err(e) = storage
+                        .remove_inflight_message(
+                            self.client_id.as_ref().unwrap(),
+                            puback.packet_id,
+                            InflightDirection::Outbound,
+                        )
+                        .await
+                    {
+                        debug!(
+                            "failed to remove outbound inflight {}: {e}",
+                            puback.packet_id
+                        );
+                    }
                 }
             }
             tracing::trace!(
@@ -560,44 +608,48 @@ impl ClientHandler {
     }
 
     pub(super) async fn handle_pubrec(&mut self, pubrec: PubRecPacket) -> Result<()> {
-        if let Some(ref storage) = self.storage {
-            if let Some(publish) = self.outbound_inflight.get(&pubrec.packet_id) {
-                let inflight = InflightMessage::from_publish(
-                    publish,
-                    self.client_id.as_ref().unwrap().clone(),
-                    InflightDirection::Outbound,
-                    InflightPhase::AwaitingPubcomp,
-                );
-                if let Err(e) = storage.store_inflight_message(inflight).await {
-                    debug!(
-                        "failed to update inflight phase for {}: {e}",
-                        pubrec.packet_id
+        if self.should_persist_inflight() {
+            if let Some(ref storage) = self.storage {
+                if let Some(publish) = self.outbound_inflight.get(&pubrec.packet_id) {
+                    let inflight = InflightMessage::from_publish(
+                        publish,
+                        self.client_id.as_ref().unwrap().clone(),
+                        InflightDirection::Outbound,
+                        InflightPhase::AwaitingPubcomp,
                     );
+                    if let Err(e) = storage.store_inflight_message(inflight).await {
+                        debug!(
+                            "failed to update inflight phase for {}: {e}",
+                            pubrec.packet_id
+                        );
+                    }
                 }
             }
         }
         let mut pub_rel = PubRelPacket::new(pubrec.packet_id);
         pub_rel.reason_code = ReasonCode::Success;
-        self.transport.write_packet(Packet::PubRel(pub_rel)).await
+        self.write_ack_packet(Packet::PubRel(pub_rel)).await
     }
 
     pub(super) async fn handle_pubrel(&mut self, pubrel: PubRelPacket) -> Result<()> {
         let reason_code = if let Some(entry) = self.inflight_publishes.remove(&pubrel.packet_id) {
             let client_id = self.client_id.as_ref().unwrap();
 
-            if let Some(ref storage) = self.storage {
-                if let Err(e) = storage
-                    .remove_inflight_message(
-                        client_id,
-                        pubrel.packet_id,
-                        InflightDirection::Inbound,
-                    )
-                    .await
-                {
-                    debug!(
-                        "failed to remove inbound inflight {}: {e}",
-                        pubrel.packet_id
-                    );
+            if self.should_persist_inflight() {
+                if let Some(ref storage) = self.storage {
+                    if let Err(e) = storage
+                        .remove_inflight_message(
+                            client_id,
+                            pubrel.packet_id,
+                            InflightDirection::Inbound,
+                        )
+                        .await
+                    {
+                        debug!(
+                            "failed to remove inbound inflight {}: {e}",
+                            pubrel.packet_id
+                        );
+                    }
                 }
             }
 
@@ -614,24 +666,26 @@ impl ClientHandler {
         };
 
         let pubcomp = PubCompPacket::new_with_reason(pubrel.packet_id, reason_code);
-        self.transport.write_packet(Packet::PubComp(pubcomp)).await
+        self.write_ack_packet(Packet::PubComp(pubcomp)).await
     }
 
     pub(super) async fn handle_pubcomp(&mut self, pubcomp: &PubCompPacket) {
         if self.outbound_inflight.remove(&pubcomp.packet_id).is_some() {
-            if let Some(ref storage) = self.storage {
-                if let Err(e) = storage
-                    .remove_inflight_message(
-                        self.client_id.as_ref().unwrap(),
-                        pubcomp.packet_id,
-                        InflightDirection::Outbound,
-                    )
-                    .await
-                {
-                    debug!(
-                        "failed to remove outbound inflight {}: {e}",
-                        pubcomp.packet_id
-                    );
+            if self.should_persist_inflight() {
+                if let Some(ref storage) = self.storage {
+                    if let Err(e) = storage
+                        .remove_inflight_message(
+                            self.client_id.as_ref().unwrap(),
+                            pubcomp.packet_id,
+                            InflightDirection::Outbound,
+                        )
+                        .await
+                    {
+                        debug!(
+                            "failed to remove outbound inflight {}: {e}",
+                            pubcomp.packet_id
+                        );
+                    }
                 }
             }
             tracing::trace!(
@@ -741,7 +795,7 @@ impl ClientHandler {
 
             if let Some(packet_id) = publish.packet_id {
                 self.outbound_inflight.insert(packet_id, publish.clone());
-                if publish.qos == QoS::ExactlyOnce {
+                if publish.qos == QoS::ExactlyOnce && self.should_persist_inflight() {
                     if let Some(ref storage) = self.storage {
                         let inflight = InflightMessage::from_publish(
                             &publish,

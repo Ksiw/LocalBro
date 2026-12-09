@@ -25,7 +25,7 @@ use crate::time::Duration;
 use crate::transport::packet_io::read_packet_reusing_buffer;
 use crate::transport::PacketIo;
 use bytes::{Bytes, BytesMut};
-use mqtt5_protocol::KeepaliveConfig;
+use mqtt5_protocol::{KeepaliveConfig, Transport};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -93,6 +93,11 @@ pub struct ClientHandler {
     pub(super) protocol_version: u8,
     pub(super) write_buffer: BytesMut,
     pub(super) read_buffer: BytesMut,
+    pub(super) batch_buffer: BytesMut,
+    pub(super) batch_payload_sizes: Vec<usize>,
+    pub(super) outbound_batch: Vec<RoutableMessage>,
+    pub(super) ack_batch_buffer: BytesMut,
+    pub(super) defer_ack_flush: bool,
     pub(super) skip_bridge_forwarding: bool,
     pub(super) pending_target_flow: Option<u64>,
     pub(super) flow_closed_rx: Option<mpsc::Receiver<u64>>,
@@ -185,6 +190,11 @@ impl ClientHandler {
             protocol_version: 5,
             write_buffer: BytesMut::with_capacity(4096),
             read_buffer: BytesMut::with_capacity(4096),
+            batch_buffer: BytesMut::with_capacity(64 * 1024),
+            batch_payload_sizes: Vec::with_capacity(64),
+            outbound_batch: Vec::with_capacity(64),
+            ack_batch_buffer: BytesMut::with_capacity(4096),
+            defer_ack_flush: false,
             skip_bridge_forwarding: false,
             pending_target_flow: None,
             flow_closed_rx: None,
@@ -539,7 +549,8 @@ impl ClientHandler {
         let Ok(first_message) = first.ok_or(()).or_else(|_| self.publish_rx.try_recv()) else {
             return Ok(());
         };
-        let mut messages = Vec::with_capacity(OUTBOUND_DRAIN_BATCH.min(64));
+        let mut messages = std::mem::take(&mut self.outbound_batch);
+        messages.clear();
         messages.push(first_message);
         while messages.len() < OUTBOUND_DRAIN_BATCH {
             let Ok(message) = self.publish_rx.try_recv() else {
@@ -547,8 +558,40 @@ impl ClientHandler {
             };
             messages.push(message);
         }
-        self.send_routable_batch(messages).await?;
-        Ok(())
+        let res = self.send_routable_batch(&mut messages).await;
+        messages.clear();
+        self.outbound_batch = messages;
+        res
+    }
+
+    #[inline]
+    pub(super) fn should_persist_inflight(&self) -> bool {
+        self.storage.is_some()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.expiry_interval.unwrap_or(0) > 0)
+    }
+
+    pub(super) async fn write_ack_packet(&mut self, packet: Packet) -> Result<()> {
+        if self.defer_ack_flush {
+            crate::transport::packet_io::encode_packet_to_buffer(&packet, &mut self.ack_batch_buffer)?;
+            if self.ack_batch_buffer.len() >= 64 * 1024 {
+                self.flush_ack_batch().await?;
+            }
+            Ok(())
+        } else {
+            self.transport.write_packet(packet).await
+        }
+    }
+
+    pub(super) async fn flush_ack_batch(&mut self) -> Result<()> {
+        if self.ack_batch_buffer.is_empty() {
+            return Ok(());
+        }
+        let res = self.transport.write(&self.ack_batch_buffer).await;
+        self.ack_batch_buffer.clear();
+        res
     }
 
     async fn handle_packets_no_keepalive(
@@ -567,15 +610,22 @@ impl ClientHandler {
                     })?;
                     match packet_result {
                         Ok(packet) => {
-                            self.handle_packet(packet).await?;
-                            #[cfg(not(target_arch = "wasm32"))]
-                            self.check_quic_migration().await;
-
-                            while let Some(next_packet) = crate::transport::packet_io::try_parse_packet_from_buffer(&mut self.read_buffer, self.protocol_version, max_size)? {
-                                self.handle_packet(next_packet).await?;
+                            self.defer_ack_flush = true;
+                            let res = async {
+                                self.handle_packet(packet).await?;
                                 #[cfg(not(target_arch = "wasm32"))]
                                 self.check_quic_migration().await;
-                            }
+
+                                while let Some(next_packet) = crate::transport::packet_io::try_parse_packet_from_buffer(&mut self.read_buffer, self.protocol_version, max_size)? {
+                                    self.handle_packet(next_packet).await?;
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    self.check_quic_migration().await;
+                                }
+                                Ok::<(), MqttError>(())
+                            }.await;
+                            self.defer_ack_flush = false;
+                            res?;
+                            self.flush_ack_batch().await?;
                         }
                         Err(e) if e.is_normal_disconnect() => {
                             debug!("Client disconnected");
@@ -648,15 +698,22 @@ impl ClientHandler {
                     match packet_result {
                         Ok(packet) => {
                             last_packet_time = tokio::time::Instant::now();
-                            self.handle_packet(packet).await?;
-                            #[cfg(not(target_arch = "wasm32"))]
-                            self.check_quic_migration().await;
-
-                            while let Some(next_packet) = crate::transport::packet_io::try_parse_packet_from_buffer(&mut self.read_buffer, self.protocol_version, max_size)? {
-                                self.handle_packet(next_packet).await?;
+                            self.defer_ack_flush = true;
+                            let res = async {
+                                self.handle_packet(packet).await?;
                                 #[cfg(not(target_arch = "wasm32"))]
                                 self.check_quic_migration().await;
-                            }
+
+                                while let Some(next_packet) = crate::transport::packet_io::try_parse_packet_from_buffer(&mut self.read_buffer, self.protocol_version, max_size)? {
+                                    self.handle_packet(next_packet).await?;
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    self.check_quic_migration().await;
+                                }
+                                Ok::<(), MqttError>(())
+                            }.await;
+                            self.defer_ack_flush = false;
+                            res?;
+                            self.flush_ack_batch().await?;
                         }
                         Err(e) if e.is_normal_disconnect() => {
                             debug!("Client disconnected");
