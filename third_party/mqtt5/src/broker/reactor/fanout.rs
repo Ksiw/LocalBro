@@ -82,7 +82,7 @@ pub(super) fn enqueue(
                 qos: if required { qos } else { 0 },
                 retain: false,
                 ack_index: 0,
-                completion: if required { completion.cloned() } else { None },
+                meta: DeliveryMeta::new(None, 0, None, if required { completion.cloned() } else { None }),
             },
         );
     }
@@ -129,7 +129,7 @@ impl Frames {
 
     pub(super) fn dispatch(
         &mut self,
-        delivery: Delivery,
+        mut delivery: Delivery,
         clients: &mut HashMap<usize, Client>,
         touched: &mut Vec<usize>,
         poll: &Poll,
@@ -176,8 +176,8 @@ impl Frames {
                         topic: (&group.name).into(),
                         payload: delivery.payload.clone(),
                         retain: false,
+                        meta: DeliveryMeta::new(None, 0, None, None),
                         ack_index: 0,
-                        completion: None,
                     },
                     shared,
                 )
@@ -207,7 +207,7 @@ impl Frames {
                 }
             }
         }
-        if let Some(c) = delivery.completion {
+        if let Some(c) = delivery.meta.take_completion() {
             if c.complete_worker(outcome) {
                 ready.mark(c.source_worker.load(Ordering::Acquire));
             }
@@ -225,6 +225,9 @@ mod tests {
             .map(|token| Subscription {
                 client: ClientId { worker: 64, token },
                 qos: 0,
+                no_local: false,
+                retain_as_published: false,
+                sub_id: 0,
                 persistent_id: None,
                 #[cfg(feature = "security-preparation")]
                 principal: None,

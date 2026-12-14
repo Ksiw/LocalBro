@@ -369,7 +369,14 @@ pub(super) fn visit_locked(
             for sub in subs {
                 matches
                     .entry(sub.client)
-                    .and_modify(|s| s.qos = s.qos.max(sub.qos))
+                    .and_modify(|s| {
+                        s.qos = s.qos.max(sub.qos);
+                        s.no_local &= sub.no_local;
+                        s.retain_as_published |= sub.retain_as_published;
+                        if s.sub_id == 0 {
+                            s.sub_id = sub.sub_id;
+                        }
+                    })
                     .or_insert_with(|| sub.clone());
             }
         }
@@ -423,6 +430,9 @@ mod cache_tests {
                     token: i + 1,
                 },
                 qos: if i % 65 == 64 { 0 } else { 1 },
+                no_local: false,
+                retain_as_published: false,
+                sub_id: 0,
                 persistent_id: None,
                 #[cfg(feature = "security-preparation")]
                 principal: None,

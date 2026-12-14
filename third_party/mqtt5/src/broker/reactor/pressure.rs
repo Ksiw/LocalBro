@@ -9,6 +9,8 @@ pub(super) struct Metrics {
     pub unsent: AtomicU64,
     pub output_drops: AtomicU64,
     pub batch_drops: AtomicU64,
+    pub will_deferred: AtomicU64,
+    pub will_requeued: AtomicU64,
     pub channel_drops: AtomicU64,
     pub missing_recipient: AtomicU64,
     pub pauses: AtomicU64,
@@ -66,6 +68,7 @@ impl Metrics {
             self.written.load(Ordering::Relaxed),
             self.unsent.load(Ordering::Relaxed)
         );
+        eprintln!("will: deferred={} requeued={}", self.will_deferred.load(Ordering::Relaxed), self.will_requeued.load(Ordering::Relaxed));
         eprintln!("pressure: output_drops={} batch_drops={} channel_drops={} missing_recipient={} pauses={} max_output_bytes={} max_pending_messages={} max_batch_messages={} max_worker_batches={}",
             self.output_drops.load(Ordering::Relaxed), self.batch_drops.load(Ordering::Relaxed),
             self.channel_drops.load(Ordering::Relaxed), self.missing_recipient.load(Ordering::Relaxed),

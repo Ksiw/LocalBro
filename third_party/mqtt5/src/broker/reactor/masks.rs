@@ -16,6 +16,8 @@ struct ClientMask {
     membership: u64,
     qos1: u64,
     qos2: u64,
+    no_local: u64,
+    retain_as_published: u64,
 }
 
 #[derive(Default)]
@@ -41,6 +43,8 @@ impl Block {
                         membership: 0,
                         qos1: 0,
                         qos2: 0,
+                        no_local: 0,
+                        retain_as_published: 0,
                     });
                     block.clients.len() - 1
                 });
@@ -50,6 +54,12 @@ impl Block {
                     1 => client.qos1 |= bit,
                     2 => client.qos2 |= bit,
                     _ => {}
+                }
+                if sub.no_local {
+                    client.no_local |= bit;
+                }
+                if sub.retain_as_published {
+                    client.retain_as_published |= bit;
                 }
                 recipients.push(slot);
             }
@@ -117,10 +127,21 @@ impl Block {
                 } else {
                     u8::from(client.qos1 & hits != 0)
                 };
+                let no_local = (client.no_local & hits) == (client.membership & hits);
+                let retain_as_published = (client.retain_as_published & hits) != 0;
                 out.entry(client.sub.client)
-                    .and_modify(|s| s.qos = s.qos.max(qos))
+                    .and_modify(|s| {
+                        s.qos = s.qos.max(qos);
+                        s.no_local &= no_local;
+                        s.retain_as_published |= retain_as_published;
+                        if s.sub_id == 0 {
+                            s.sub_id = client.sub.sub_id;
+                        }
+                    })
                     .or_insert_with(|| Subscription {
                         qos,
+                        no_local,
+                        retain_as_published,
                         ..client.sub.clone()
                     });
             }
@@ -261,6 +282,9 @@ mod tests {
         Subscription {
             client: ClientId { worker: 0, token },
             qos,
+            no_local: false,
+            retain_as_published: false,
+            sub_id: 0,
             persistent_id: None,
             #[cfg(feature = "security-preparation")]
             principal: None,

@@ -8,6 +8,48 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
+#[derive(serde::Deserialize)]
+struct LegacyRetained {
+    topic: String,
+    payload: Vec<u8>,
+    qos: String,
+}
+
+fn load_legacy_json(dir: &Path, out: &mut HashMap<String, RetainedMessage>) {
+    for candidate in [dir.to_path_buf(), dir.join("retained")] {
+        let Ok(entries) = fs::read_dir(candidate) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let Ok(legacy) = serde_json::from_slice::<LegacyRetained>(&bytes) else {
+                continue;
+            };
+            let qos = match legacy.qos.as_str() {
+                "AtMostOnce" => 0,
+                "AtLeastOnce" => 1,
+                "ExactlyOnce" => 2,
+                _ => continue,
+            };
+            if legacy.topic.is_empty() || legacy.payload.is_empty() {
+                continue;
+            }
+            out.entry(legacy.topic).or_insert_with(|| RetainedMessage {
+                payload: Arc::from(legacy.payload),
+                qos,
+                expires_at: None,
+                props: None,
+            });
+        }
+    }
+}
+
 const MAGIC: &[u8; 8] = b"LBRETAIN";
 const MAX_SNAPSHOT: usize = 256 * 1024 * 1024;
 
@@ -94,7 +136,15 @@ fn decode(data: &[u8]) -> io::Result<HashMap<String, RetainedMessage>> {
         }
         let payload = Arc::from(take(data, &mut pos, payload_len)?);
         if result
-            .insert(topic.to_owned(), RetainedMessage { payload, qos })
+            .insert(
+                topic.to_owned(),
+                RetainedMessage {
+                    payload,
+                    qos,
+                    expires_at: None,
+                    props: None,
+                },
+            )
             .is_some()
         {
             return Err(bad());
@@ -129,7 +179,11 @@ impl Snapshot {
                     .read_to_end(&mut data)?;
                 decode(&data)?
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let mut map = HashMap::new();
+                load_legacy_json(dir, &mut map);
+                map
+            }
             Err(e) => return Err(e),
         };
         Ok((
@@ -201,6 +255,8 @@ mod tests {
             RetainedMessage {
                 payload: Arc::from(&b"abc"[..]),
                 qos: 1,
+                expires_at: None,
+                props: None,
             },
         )]);
         let mut data = encode(&entries).unwrap();
@@ -209,5 +265,26 @@ mod tests {
         assert_eq!(decoded["a/b"].qos, 1);
         data[12] ^= 1;
         assert!(decode(&data).is_err());
+    }
+
+    #[test]
+    fn loads_legacy_0718_json_without_modifying_source() {
+        let dir = std::env::temp_dir().join(format!(
+            "mio-legacy-ret-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sub = dir.join("retained");
+        fs::create_dir_all(&sub).unwrap();
+        let json_path = sub.join("%24SYS%2Fbroker%2Fversion.json");
+        let raw = r#"{"topic":"$SYS/broker/version","payload":[48,46,55],"qos":"AtLeastOnce"}"#;
+        fs::write(&json_path, raw).unwrap();
+        let (_snap, entries) = Snapshot::open(&dir).unwrap();
+        assert_eq!(&*entries["$SYS/broker/version"].payload, b"0.7");
+        assert_eq!(entries["$SYS/broker/version"].qos, 1);
+        assert_eq!(fs::read_to_string(&json_path).unwrap(), raw);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

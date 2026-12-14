@@ -14,6 +14,7 @@ mod routes;
 #[allow(dead_code)]
 mod security;
 mod transport;
+mod ws;
 
 use mio::net::TcpStream;
 use mio::{Events, Interest, Poll, Token, Waker};
@@ -52,6 +53,9 @@ struct ClientId {
 struct Subscription {
     client: ClientId,
     qos: u8,
+    no_local: bool,
+    retain_as_published: bool,
+    sub_id: u32,
     #[cfg(feature = "security-preparation")]
     principal: Option<Arc<str>>,
     persistent_id: Option<Arc<str>>,
@@ -63,6 +67,8 @@ struct StoredMessage {
     topic: Arc<str>,
     payload: Payload,
     retain: bool,
+    expires_at: Option<Instant>,
+    props: Option<Arc<[u8]>>,
 }
 
 impl StoredMessage {
@@ -222,6 +228,114 @@ impl std::ops::Deref for DeliveryTopic {
 // 1..=64 identifies separate publications. This marker joins consecutive
 // recipients of ONE publication in the same indivisible worker queue.
 const FANOUT_MORE: u8 = u8::MAX;
+struct V5Delivery {
+    expiry: Option<u32>,
+    sub_id: u32,
+    props: Option<Arc<[u8]>>,
+    completion: Option<Arc<PublishCompletion>>,
+}
+
+/// Compact 8-byte tagged pointer packing `Option<Arc<PublishCompletion>>` and `Option<Box<V5Delivery>>`.
+/// - `None`: neither completion nor v5 metadata.
+/// - `ptr` with bit 0 == 0: `Arc::into_raw(completion)` (no v5 metadata).
+/// - `ptr` with bit 0 == 1: `Box::into_raw(Box::new(V5Delivery))` tagged with `| 1`.
+struct DeliveryMeta(Option<std::ptr::NonNull<u8>>);
+
+unsafe impl Send for DeliveryMeta {}
+unsafe impl Sync for DeliveryMeta {}
+
+impl DeliveryMeta {
+    #[inline]
+    fn new(
+        expiry: Option<u32>,
+        sub_id: u32,
+        props: Option<Arc<[u8]>>,
+        completion: Option<Arc<PublishCompletion>>,
+    ) -> Self {
+        if expiry.is_none() && sub_id == 0 && props.is_none() {
+            let ptr = completion.map(|c| {
+                let raw = Arc::into_raw(c) as *mut u8;
+                debug_assert!((raw as usize) & 1 == 0);
+                unsafe { std::ptr::NonNull::new_unchecked(raw) }
+            });
+            Self(ptr)
+        } else {
+            let boxed = Box::into_raw(Box::new(V5Delivery {
+                expiry,
+                sub_id,
+                props,
+                completion,
+            })) as *mut u8;
+            debug_assert!((boxed as usize) & 1 == 0);
+            Self(Some(unsafe {
+                std::ptr::NonNull::new_unchecked(boxed.map_addr(|a| a | 1))
+            }))
+        }
+    }
+
+    #[inline]
+    fn v5(&self) -> Option<&V5Delivery> {
+        let ptr = self.0?;
+        if (ptr.as_ptr() as usize) & 1 != 0 {
+            let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
+            Some(unsafe { &*real })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn has_completion(&self) -> bool {
+        let Some(ptr) = self.0 else {
+            return false;
+        };
+        if (ptr.as_ptr() as usize) & 1 == 0 {
+            true
+        } else {
+            let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
+            unsafe { (&*real).completion.is_some() }
+        }
+    }
+
+    #[inline]
+    fn completion_ref(&self) -> Option<&PublishCompletion> {
+        let ptr = self.0?;
+        if (ptr.as_ptr() as usize) & 1 == 0 {
+            Some(unsafe { &*(ptr.as_ptr() as *const PublishCompletion) })
+        } else {
+            let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
+            unsafe { (&*real).completion.as_deref() }
+        }
+    }
+
+    #[inline]
+    fn take_completion(&mut self) -> Option<Arc<PublishCompletion>> {
+        let ptr = self.0?;
+        if (ptr.as_ptr() as usize) & 1 == 0 {
+            self.0 = None;
+            Some(unsafe { Arc::from_raw(ptr.as_ptr() as *const PublishCompletion) })
+        } else {
+            let real = ptr.as_ptr().map_addr(|a| a & !1) as *mut V5Delivery;
+            unsafe { (&mut *real).completion.take() }
+        }
+    }
+}
+
+impl Drop for DeliveryMeta {
+    #[inline]
+    fn drop(&mut self) {
+        let Some(ptr) = self.0.take() else {
+            return;
+        };
+        if (ptr.as_ptr() as usize) & 1 == 0 {
+            unsafe { drop(Arc::from_raw(ptr.as_ptr() as *const PublishCompletion)) };
+        } else {
+            let real = ptr.as_ptr().map_addr(|a| a & !1) as *mut V5Delivery;
+            unsafe { drop(Box::from_raw(real)) };
+        }
+    }
+}
+
 struct Delivery {
     ack_index: u8,
     token: usize,
@@ -229,7 +343,7 @@ struct Delivery {
     payload: Payload,
     qos: u8,
     retain: bool,
-    completion: Option<Arc<PublishCompletion>>,
+    meta: DeliveryMeta,
 }
 
 #[derive(Debug)]
@@ -301,6 +415,14 @@ struct PendingAck {
 struct RetainedMessage {
     payload: Arc<[u8]>,
     qos: u8,
+    expires_at: Option<Instant>,
+    props: Option<Arc<[u8]>>,
+}
+
+#[derive(Default)]
+struct SharedGroup {
+    subs: Vec<Subscription>,
+    next: usize,
 }
 
 #[derive(Default)]
@@ -308,6 +430,7 @@ struct RouterState {
     wills: will::Wills,
     deadlines: std::collections::BTreeSet<(Instant, Arc<str>)>,
     subscriptions: HashMap<Arc<str>, Vec<Subscription>>,
+    shared_subs: HashMap<(Arc<str>, Arc<str>), SharedGroup>,
     retained: HashMap<String, RetainedMessage>,
     retained_generation: u64,
     connections: HashMap<String, ClientId>,
@@ -331,6 +454,7 @@ enum Work {
 #[repr(align(64))]
 struct WorkerHandle {
     notified: AtomicBool,
+    retry_will: AtomicBool,
     retry_qos2: AtomicBool,
     depth: AtomicUsize,
     sender: mpsc::SyncSender<Work>,
@@ -362,6 +486,7 @@ impl WorkerHandle {
 struct Shared {
     settings: Settings,
     routes: Option<routes::Routes>,
+    has_shared_subs: AtomicBool,
     router: Mutex<RouterState>,
     workers: Vec<WorkerHandle>,
     metrics: pressure::Metrics,
@@ -403,6 +528,7 @@ struct Client {
     needs_flush: bool,
     wake_tracked: bool,
     needs_subscriber_acks: bool,
+    ws: Option<Box<ws::WsState>>,
     pauses: Vec<pressure::Pause>,
     close_when_flushed: bool,
     #[cfg(feature = "security-preparation")]
@@ -481,6 +607,7 @@ impl Client {
             pending_pubrec: VecDeque::new(),
             serial_pubrec: false,
             next_id: 1,
+            ws: None,
         }
     }
 
@@ -531,7 +658,18 @@ impl Client {
     ) -> io::Result<()> {
         let flags =
             0x30 | (message.qos << 1) | if dup { 0x08 } else { 0 } | u8::from(message.retain);
-        self.queue_publish(flags, message.topic.as_bytes(), Some(packet_id), &message.payload)
+        let expiry = message
+            .expires_at
+            .map(|exp| exp.saturating_duration_since(Instant::now()).as_secs() as u32);
+        self.queue_publish_with_expiry(
+            flags,
+            message.topic.as_bytes(),
+            Some(packet_id),
+            &message.payload,
+            expiry,
+            0,
+            message.props.as_deref(),
+        )
     }
 
     fn queue_publish(
@@ -556,11 +694,9 @@ impl Client {
             16384..=2097151 => 3,
             _ => 4,
         };
-        // Check the entire frame before writing even its first byte.
         self.prepare_output(1 + length_bytes + len)?;
         let out = &mut self.output;
         if len < 128 {
-            // A one-byte Remaining Length also bounds the topic to 125 bytes.
             out.extend_from_slice(&[flags, len as u8, 0, topic.len() as u8]);
         } else {
             out.push(flags);
@@ -581,7 +717,111 @@ impl Client {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
+    fn queue_publish_with_expiry(
+        &mut self,
+        flags: u8,
+        topic: &[u8],
+        packet_id: Option<u16>,
+        payload: &[u8],
+        expiry: Option<u32>,
+        sub_id: u32,
+        props: Option<&[u8]>,
+    ) -> io::Result<()> {
+        let v5 = self.protocol == Protocol::V5;
+        let alias = self.aliases.as_mut().and_then(|table| table.outgoing(topic));
+        let topic = if matches!(alias, Some((_, false))) { &[][..] } else { topic };
+        let sub_id_len = if v5 && sub_id != 0 {
+            1 + match sub_id {
+                0..=127 => 1,
+                128..=16383 => 2,
+                16384..=2097151 => 3,
+                _ => 4,
+            }
+        } else {
+            0
+        };
+        let extra_props = if v5 { props.map_or(0, <[u8]>::len) } else { 0 };
+        let prop_len = 3 * usize::from(alias.is_some())
+            + 5 * usize::from(v5 && expiry.is_some())
+            + sub_id_len
+            + extra_props;
+        let prop_len_bytes = match prop_len {
+            0..=127 => 1,
+            128..=16383 => 2,
+            16384..=2097151 => 3,
+            _ => 4,
+        };
+        let len = 2
+            + topic.len()
+            + 2 * usize::from(packet_id.is_some())
+            + if v5 { prop_len_bytes + prop_len } else { 0 }
+            + payload.len();
+        let length_bytes = match len {
+            0..=127 => 1,
+            128..=16383 => 2,
+            16384..=2097151 => 3,
+            _ => 4,
+        };
+        // Check the entire frame before writing even its first byte.
+        self.prepare_output(1 + length_bytes + len)?;
+        let out = &mut self.output;
+        if len < 128 {
+            // A one-byte Remaining Length also bounds the topic to 125 bytes.
+            out.extend_from_slice(&[flags, len as u8, 0, topic.len() as u8]);
+        } else {
+            out.push(flags);
+            encode_length(len, out);
+            out.extend_from_slice(&(topic.len() as u16).to_be_bytes());
+        }
+        out.extend_from_slice(topic);
+        if let Some(id) = packet_id {
+            out.extend_from_slice(&id.to_be_bytes());
+        }
+        if v5 {
+            if prop_len == 0 {
+                out.push(0);
+            } else {
+                encode_length(prop_len, out);
+                if let Some((id, _)) = alias {
+                    out.push(0x23);
+                    out.extend_from_slice(&id.to_be_bytes());
+                }
+                if let Some(secs) = expiry {
+                    out.push(0x02);
+                    out.extend_from_slice(&secs.to_be_bytes());
+                }
+                if sub_id != 0 {
+                    out.push(0x0b);
+                    encode_length(sub_id as usize, out);
+                }
+                if let Some(p) = props {
+                    out.extend_from_slice(p);
+                }
+            }
+        }
+        out.extend_from_slice(payload);
+        Ok(())
+    }
+
     // Two maintenance passes without large traffic. Never discard a partial frame.
+    #[cold]
+    fn ws_frame_output(&mut self) {
+        if let Some(ws_state) = self.ws.as_mut().filter(|w| w.handshake_done) {
+            if ws_state.framed_end > self.output.len() {
+                ws_state.framed_end = self.written;
+            }
+            if self.written == self.output.len() {
+                ws_state.framed_end = 0;
+            } else if ws_state.framed_end < self.output.len() {
+                let tail = self.output.split_off(ws_state.framed_end);
+                ws::encode_frame(0x82, &tail, &mut self.output);
+                ws_state.framed_end = self.output.len();
+            }
+        }
+    }
+
     fn release_buffers(&mut self) {
         for (buf, used) in [(&mut self.input, &mut self.big_input), (&mut self.output, &mut self.big_output)] {
             if !std::mem::take(used) && buf.is_empty() && buf.capacity() >= LARGE_BUFFER {
@@ -591,6 +831,9 @@ impl Client {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        if self.ws.is_some() {
+            self.ws_frame_output();
+        }
         self.big_output |= self.output.len() >= LARGE_BUFFER;
         while self.written < self.output.len() {
             match self.stream.write(&self.output[self.written..]) {
@@ -751,12 +994,20 @@ impl Client {
         } else {
             None
         };
-        self.queue_publish(
-            0x30 | (delivery.qos << 1) | u8::from(delivery.retain),
-            &delivery.topic,
-            packet_id,
-            &delivery.payload,
-        )?;
+        let flags = 0x30 | (delivery.qos << 1) | u8::from(delivery.retain);
+        if let Some(v5) = delivery.meta.v5() {
+            self.queue_publish_with_expiry(
+                flags,
+                &delivery.topic,
+                packet_id,
+                &delivery.payload,
+                v5.expiry,
+                v5.sub_id,
+                v5.props.as_deref(),
+            )?;
+        } else {
+            self.queue_publish(flags, &delivery.topic, packet_id, &delivery.payload)?;
+        }
         self.encoded += u64::from(delivery.qos == 0);
         Ok(())
     }
@@ -806,7 +1057,12 @@ fn pump_persistent(client: &mut Client, id: ClientId, shared: &Shared) -> io::Re
         }
         client.replay.pop_front();
     }
+    let now = Instant::now();
     while let Some(message) = session.pending.front() {
+        if message.expires_at.is_some_and(|exp| exp <= now) {
+            session.pending.pop_front();
+            continue;
+        }
         if session.inflight.len() >= limit || !client.can_queue_stored(message) {
             break;
         }
@@ -999,7 +1255,19 @@ fn string_at(data: &[u8], pos: &mut usize) -> io::Result<String> {
     Ok(str_at(data, pos)?.to_string())
 }
 
+fn parse_shared_filter(filter: &str) -> Option<(&str, &str)> {
+    let rest = filter.strip_prefix("$share/")?;
+    let (group, topic_filter) = rest.split_once('/')?;
+    if group.is_empty() || group.contains(['+', '#', '\0']) || topic_filter.is_empty() {
+        return None;
+    }
+    Some((group, topic_filter))
+}
+
 fn valid_filter(filter: &str) -> bool {
+    if filter.starts_with("$share/") {
+        return parse_shared_filter(filter).is_some_and(|(_, f)| valid_filter(f));
+    }
     if filter.is_empty() || filter.contains('\0') {
         return false;
     }
@@ -1087,12 +1355,12 @@ impl Batches {
         let (index, completion) = match (previous, pending.back_mut()) {
             (Some(last), Some(ack))
                 if last
-                    .completion
-                    .as_ref()
-                    .is_some_and(|c| Arc::ptr_eq(c, &ack.completion)) =>
+                    .meta
+                    .completion_ref()
+                    .is_some_and(|c| std::ptr::eq(c, Arc::as_ptr(&ack.completion))) =>
             {
                 ack.group.push(packet_id);
-                (last.ack_index + 1, last.completion.take())
+                (last.ack_index + 1, last.meta.take_completion())
             }
             _ => {
                 let completion = Arc::new(PublishCompletion::new(source));
@@ -1115,7 +1383,7 @@ impl Batches {
                 payload: payload.clone(),
                 qos: 1,
                 retain: false,
-                completion,
+                meta: DeliveryMeta::new(None, 0, None, completion),
             },
         );
         Ok(())
@@ -1123,9 +1391,14 @@ impl Batches {
 
     fn receipt(&mut self, worker: usize, completion: &Arc<PublishCompletion>) -> Arc<PublishCompletion> {
         if let Some(last) = self.queues[worker].last_mut() {
-            if last.ack_index == 0 && last.completion.as_ref().is_some_and(|c| Arc::ptr_eq(c, completion)) {
+            if last.ack_index == 0
+                && last
+                    .meta
+                    .completion_ref()
+                    .is_some_and(|c| std::ptr::eq(c, Arc::as_ptr(completion)))
+            {
                 last.ack_index = FANOUT_MORE;
-                return last.completion.take().unwrap();
+                return last.meta.take_completion().unwrap();
             }
         }
         completion.add_delivery();
@@ -1140,7 +1413,7 @@ impl Batches {
             }
             self.active.mark(worker);
         }
-        if delivery.qos > 0 || delivery.completion.is_some() {
+        if delivery.qos > 0 || delivery.meta.has_completion() {
             self.required.mark(worker);
         }
         queue.push(delivery);
@@ -1156,6 +1429,8 @@ fn schedule_delivery(
     payload: &Payload,
     qos: u8,
     retain: bool,
+    expiry: Option<u32>,
+    props: Option<Arc<[u8]>>,
     batches: &mut Batches,
     shared: &Shared,
     completion: Option<&Arc<PublishCompletion>>,
@@ -1193,7 +1468,7 @@ fn schedule_delivery(
             payload: payload.clone(),
             qos: effective_qos,
             retain,
-            completion,
+            meta: DeliveryMeta::new(expiry, sub.sub_id, props, completion),
         },
     );
     Ok(())
@@ -1207,6 +1482,8 @@ fn route_to_subscriber(
     payload: &Payload,
     qos: u8,
     retain: bool,
+    expires_at: Option<Instant>,
+    props: Option<Arc<[u8]>>,
     batches: &mut Batches,
     shared: &Shared,
     completion: Option<&Arc<PublishCompletion>>,
@@ -1233,6 +1510,8 @@ fn route_to_subscriber(
                 topic: Arc::clone(topic),
                 payload: payload.clone(),
                 retain,
+                expires_at,
+                props,
             })?;
 
             if let Some(active) = router.connections.get(session_id.as_ref()) {
@@ -1246,8 +1525,9 @@ fn route_to_subscriber(
             return Ok(());
         }
     }
+    let expiry = expires_at.map(|exp| exp.saturating_duration_since(Instant::now()).as_secs() as u32);
     schedule_delivery(
-        sub, topic, payload, qos, retain, batches, shared, completion,
+        sub, topic, payload, qos, retain, expiry, props, batches, shared, completion,
     )
 }
 
@@ -1303,6 +1583,8 @@ fn route_qos2_release(
                         topic: topic.clone(),
                         payload: payload.clone(),
                         retain: false,
+                        expires_at: None,
+                        props: None,
                     }),
                 _ => Ok(()),
             };
@@ -1322,7 +1604,7 @@ fn route_qos2_release(
                 payload: payload.clone(),
                 qos: target.qos,
                 retain: false,
-                completion: Some(completion.clone()),
+                meta: DeliveryMeta::new(None, 0, None, Some(completion.clone())),
             };
             match shared.workers[client.worker].enqueue(vec![delivery], &shared.metrics) {
                 Ok(()) => {
@@ -1529,7 +1811,7 @@ fn finish_connect(
         let session = router.sessions.get_mut(session_id.as_ref()).unwrap();
         session.discard_on_close = client.session_expiry == 0;
         client.subscriptions.extend(session.subscriptions.keys().map(|s| s.to_string()));
-        client.needs_subscriber_acks = session.subscriptions.values().any(|&q| q != 0);
+        client.needs_subscriber_acks = session.subscriptions.values().any(|&opts| (opts & 3) != 0);
         // Reconstruct send order only on reconnect, including after packet ID rollover.
         let mut replay: Vec<_> = session
             .inflight
@@ -1609,6 +1891,7 @@ fn unknown_pubrec(client: &mut Client, packet_id: u16, reason: u8) -> io::Result
 #[inline]
 fn cached_qos0(
     client: &mut Client,
+    id: ClientId,
     body: &[u8],
     shared: &Shared,
     batches: &mut Batches,
@@ -1645,11 +1928,15 @@ fn cached_qos0(
     let unrestricted = shared.auth.is_none();
     #[cfg(not(feature = "security-preparation"))]
     let unrestricted = true;
-    if unrestricted && !last.groups.is_empty() && batches.fits(&last.groups) {
+    let has_local_skip = subs.iter().any(|sub| sub.no_local && sub.client == id);
+    if unrestricted && !has_local_skip && !last.groups.is_empty() && batches.fits(&last.groups) {
         fanout::enqueue(batches, &last.groups, &payload, 0, None);
     } else {
         for sub in subs {
-            schedule_delivery(sub, name, &payload, 0, false, batches, shared, None)?;
+            if sub.no_local && sub.client == id {
+                continue;
+            }
+            schedule_delivery(sub, name, &payload, 0, false, None, None, batches, shared, None)?;
         }
     }
     client.timing.fast += 1;
@@ -1685,7 +1972,7 @@ fn submit_qos2_batch(
                 payload,
                 qos,
                 retain: false,
-                completion: Some(completion),
+                meta: DeliveryMeta::new(None, 0, None, Some(completion)),
             },
         );
         client.pending_pubrec.push_back(packet_id);
@@ -1702,7 +1989,7 @@ fn submit_qos2_batch(
                 payload: payload.clone(),
                 qos,
                 retain: false,
-                completion: Some(receipt),
+                meta: DeliveryMeta::new(None, 0, None, Some(receipt)),
             },
         );
     }
@@ -1716,12 +2003,13 @@ fn submit_qos2_batch(
 #[inline]
 fn cached_ack_publish(
     client: &mut Client,
-    source: usize,
+    id: ClientId,
     header: u8,
     body: &[u8],
     shared: &Shared,
     batches: &mut Batches,
 ) -> io::Result<bool> {
+    let source = id.worker;
     #[cfg(feature = "security-preparation")]
     if shared.auth.is_some() {
         return Ok(false);
@@ -1753,6 +2041,9 @@ fn cached_ack_publish(
     let (name, subs) = (&last.name, last.subs.as_ref());
     let pid = u16::from_be_bytes([*a, *b]);
     if pid == 0 || (shared.experimental_qos2 && client.incoming_qos2.contains(pid)) {
+        return Ok(false);
+    }
+    if subs.iter().any(|sub| sub.no_local && sub.client == id) {
         return Ok(false);
     }
     let [sub] = subs else {
@@ -1818,7 +2109,7 @@ fn cached_ack_publish(
                         payload: payload.clone(),
                         qos: if qos2 { sub.qos } else { sub.qos.min(1) },
                         retain: false,
-                        completion: end.then(|| completion.clone()),
+                        meta: DeliveryMeta::new(None, 0, None, end.then(|| completion.clone())),
                     },
                 );
             }
@@ -1875,11 +2166,11 @@ fn handle_packet(
     if !client.connected && packet_type != 1 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if header == 0x30 && cached_qos0(client, body, shared, batches)? {
+    if header == 0x30 && cached_qos0(client, id, body, shared, batches)? {
         return Ok(());
     }
     if matches!(header, 0x32 | 0x34)
-        && cached_ack_publish(client, id.worker, header, body, shared, batches)?
+        && cached_ack_publish(client, id, header, body, shared, batches)?
     {
         return Ok(());
     }
@@ -2038,7 +2329,7 @@ fn handle_packet(
             let mut pos = 0;
             let topic = str_at(body, &mut pos)?;
             let mut after_properties = pos;
-            let resolved = if client.protocol == Protocol::V5 {
+            let (resolved, expiry, props) = if client.protocol == Protocol::V5 {
                 if has_forbidden_topic_byte(topic) {
                     return reject_v5(client, 0x90, false);
                 }
@@ -2051,11 +2342,11 @@ fn handle_packet(
                 // A zero Property Length cannot define or reference a Topic Alias.
                 if !topic.is_empty() && body.get(after_properties) == Some(&0) {
                     after_properties += 1;
-                    None
+                    (None, None, None)
                 } else {
                     let aliases = client.aliases.as_mut().ok_or(io::ErrorKind::InvalidData)?;
                     match aliases.resolve(topic, body, &mut after_properties) {
-                        Ok(name) => name,
+                        Ok(res) => res,
                         Err(reason) => return reject_v5(client, reason, false),
                     }
                 }
@@ -2063,8 +2354,9 @@ fn handle_packet(
                 if topic.is_empty() || has_forbidden_topic_byte(topic) {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
-                None
+                (None, None, None)
             };
+            let expires_at = expiry.map(|secs| Instant::now() + Duration::from_secs(u64::from(secs)));
             let topic = resolved.as_deref().unwrap_or(topic);
             #[cfg(feature = "security-preparation")]
             if let Some(auth) = &shared.auth {
@@ -2239,6 +2531,8 @@ fn handle_packet(
                             RetainedMessage {
                                 payload: retained_payload.expect("nonempty retained publish"),
                                 qos: 2,
+                                expires_at,
+                                props: props.clone(),
                             },
                         );
                     }
@@ -2296,9 +2590,22 @@ fn handle_packet(
             #[cfg(not(feature = "security-preparation"))]
             let unrestricted = true;
             let payload = Payload::from(&body[pos..]);
-            let fast = if let (0, Some(routes)) = (header & 1, &shared.routes) {
+            let retain = (header & 1) != 0;
+            let fast = if !shared.has_shared_subs.load(Ordering::Relaxed)
+                && matches!((header & 1, &shared.routes), (0, Some(_)))
+            {
+                let routes = shared.routes.as_ref().unwrap();
                 let mut last = client.last_route.take();
+                let mut skipped_local = 0usize;
                 let result = routes.visit_inner(topic, false, Some(&mut last), |name, sub, count| {
+                    if sub.no_local && sub.client == id {
+                        skipped_local += 1;
+                        if let Some(c) = completion.as_ref() {
+                            let c: &Arc<PublishCompletion> = c;
+                            c.outstanding.fetch_sub(1, Ordering::Relaxed);
+                        }
+                        return Ok(());
+                    }
                     if let Some(packet_id) = packet_id {
                         if count == 1 && sub.qos > 0 && unrestricted {
                             grouped = true;
@@ -2306,8 +2613,12 @@ fn handle_packet(
                                 &mut client.pending_acks, id.worker, packet_id, sub, name, &payload,
                             );
                         }
-                        completion
-                            .get_or_insert_with(|| Arc::new(PublishCompletion::transient(id.worker, count)));
+                        completion.get_or_insert_with(|| {
+                            Arc::new(PublishCompletion::transient(
+                                id.worker,
+                                count - skipped_local,
+                            ))
+                        });
                     }
                     schedule_delivery(
                         sub,
@@ -2315,6 +2626,8 @@ fn handle_packet(
                         &payload,
                         qos,
                         false,
+                        None,
+                        None,
                         batches,
                         shared,
                         completion.as_ref(),
@@ -2347,6 +2660,8 @@ fn handle_packet(
                             RetainedMessage {
                                 payload: payload.retained(),
                                 qos,
+                                expires_at,
+                                props: props.clone(),
                             },
                         );
                     }
@@ -2357,6 +2672,9 @@ fn handle_packet(
                             let shared_topic = Arc::clone(shared_topic);
                             let subs = subs.clone();
                             for sub in &subs {
+                                if sub.no_local && sub.client == id {
+                                    continue;
+                                }
                                 route_to_subscriber(
                                     &mut router,
                                     sub,
@@ -2364,7 +2682,9 @@ fn handle_packet(
                                     &shared_topic,
                                     &payload,
                                     qos,
-                                    false,
+                                    retain && sub.retain_as_published,
+                                    expires_at,
+                                    props.clone(),
                                     batches,
                                     shared,
                                     completion.as_ref(),
@@ -2373,12 +2693,19 @@ fn handle_packet(
                             }
                         } else {
                             for sub in subs {
+                                if sub.no_local && sub.client == id {
+                                    continue;
+                                }
                                 schedule_delivery(
                                     sub,
                                     shared_topic,
                                     &payload,
                                     qos,
-                                    false,
+                                    retain && sub.retain_as_published,
+                                    expires_at.map(|exp| {
+                                        exp.saturating_duration_since(Instant::now()).as_secs() as u32
+                                    }),
+                                    props.clone(),
                                     batches,
                                     shared,
                                     completion.as_ref(),
@@ -2392,6 +2719,9 @@ fn handle_packet(
                         &mut router,
                         topic,
                         |router, name, sub| {
+                            if sub.no_local && sub.client == id {
+                                return Ok(());
+                            }
                             route_to_subscriber(
                                 router,
                                 sub,
@@ -2399,7 +2729,9 @@ fn handle_packet(
                                 name,
                                 &payload,
                                 qos,
-                                false,
+                                retain && sub.retain_as_published,
+                                expires_at,
+                                props.clone(),
                                 batches,
                                 shared,
                                 completion.as_ref(),
@@ -2407,6 +2739,34 @@ fn handle_packet(
                             )
                         },
                     )?;
+                }
+                if !router.shared_subs.is_empty() {
+                    let mut picked = Vec::new();
+                    for ((_, filter), group) in &mut router.shared_subs {
+                        if !group.subs.is_empty() && matches_filter(filter, topic) {
+                            let idx = group.next % group.subs.len();
+                            group.next = group.next.wrapping_add(1);
+                            picked.push(group.subs[idx].clone());
+                        }
+                    }
+                    let shared_topic: Arc<str> = Arc::from(topic);
+                    for sub in &picked {
+                        route_to_subscriber(
+                            &mut router,
+                            sub,
+                            id,
+                            &shared_topic,
+                            &payload,
+                            qos,
+                            retain && sub.retain_as_published,
+                            expires_at,
+                            props.clone(),
+                            batches,
+                            shared,
+                            completion.as_ref(),
+                            wake_workers,
+                        )?;
+                    }
                 }
             }
             if let (Some(packet_id), Some(completion)) = (packet_id, completion) {
@@ -2528,11 +2888,32 @@ fn handle_packet(
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let mut pos = 2;
+            let mut sub_id = 0u32;
             if client.protocol == Protocol::V5 {
-                let property_length = *body.get(pos).ok_or(io::ErrorKind::InvalidData)?;
-                pos += 1;
-                if property_length != 0 {
-                    return reject_v5(client, 0x83, false);
+                let Ok(property_length) = varint_at(body, &mut pos) else {
+                    return reject_v5(client, 0x81, false);
+                };
+                let Some(end) = pos.checked_add(property_length).filter(|&n| n <= body.len()) else {
+                    return reject_v5(client, 0x81, false);
+                };
+                while pos < end {
+                    let Ok(prop) = varint_at(&body[..end], &mut pos) else {
+                        return reject_v5(client, 0x81, false);
+                    };
+                    if prop == 0x0b {
+                        if sub_id != 0 {
+                            return reject_v5(client, 0x82, false);
+                        }
+                        let Ok(val) = varint_at(&body[..end], &mut pos) else {
+                            return reject_v5(client, 0x81, false);
+                        };
+                        if val == 0 {
+                            return reject_v5(client, 0x82, false);
+                        }
+                        sub_id = val as u32;
+                    } else {
+                        return reject_v5(client, 0x83, false);
+                    }
                 }
                 if pos == body.len() {
                     return reject_v5(client, 0x81, false);
@@ -2543,15 +2924,23 @@ fn handle_packet(
                 let topic = string_at(body, &mut pos)?;
                 let requested = *body.get(pos).ok_or(io::ErrorKind::InvalidData)?;
                 pos += 1;
-                if client.protocol == Protocol::V5 {
-                    if requested & 0xc0 != 0 || requested & 3 == 3 || (requested >> 4) & 3 == 3 {
-                        return reject_v5(client, 0x81, false);
-                    }
-                    if requested & 0x3c != 0 {
-                        granted.push(0x83);
-                        continue;
-                    }
-                }
+                let (no_local, retain_as_published, retain_handling, requested) =
+                    if client.protocol == Protocol::V5 {
+                        if requested & 0xc0 != 0 || requested & 3 == 3 || (requested >> 4) & 3 == 3 {
+                            return reject_v5(client, 0x81, false);
+                        }
+                        if (requested & 0x04 != 0) && topic.starts_with("$share/") {
+                            return reject_v5(client, 0x82, false);
+                        }
+                        (
+                            (requested & 0x04) != 0,
+                            (requested & 0x08) != 0,
+                            (requested >> 4) & 3,
+                            requested & 3,
+                        )
+                    } else {
+                        (false, false, 0, requested)
+                    };
                 let requested = if v5 && !shared.experimental_qos2 {
                     requested.min(1)
                 } else {
@@ -2576,36 +2965,44 @@ fn handle_packet(
                         continue;
                     }
                 }
+                let existed_in_session = client.subscriptions.contains(&topic);
                 let mut router = shared.router.lock().unwrap();
-                let is_new_filter = !router.subscriptions.contains_key(topic.as_str());
-                let subs = router
-                    .subscriptions
-                    .entry(Arc::from(topic.as_str()))
-                    .or_default();
-                subs.retain(|sub| sub.client != id);
-                subs.push(Subscription {
-                    client: id,
-                    qos: requested,
-                    #[cfg(feature = "security-preparation")]
-                    principal: client.principal.clone(),
-                    persistent_id: client.persistent_id.clone(),
-                });
-                if is_new_filter && topic.contains(['#', '+']) {
-                    router.wildcard_filters += 1;
-                }
-                if let Some(routes) = &shared.routes {
-                    routes.update(&router, std::iter::once(topic.as_str()));
-                }
-                // Keep reading ACKs even after unsubscribe: sends may still be in flight.
-                client.needs_subscriber_acks |= requested > 0;
-                client.subscriptions.insert(topic.clone());
                 let subscription = Subscription {
                     client: id,
                     qos: requested,
+                    no_local,
+                    retain_as_published,
+                    sub_id,
                     #[cfg(feature = "security-preparation")]
                     principal: client.principal.clone(),
                     persistent_id: client.persistent_id.clone(),
                 };
+                if let Some((group, filter)) = parse_shared_filter(&topic) {
+                    let entry = router
+                        .shared_subs
+                        .entry((Arc::from(group), Arc::from(filter)))
+                        .or_default();
+                    entry.subs.retain(|sub| sub.client != id);
+                    entry.subs.push(subscription.clone());
+                    shared.has_shared_subs.store(true, Ordering::Relaxed);
+                } else {
+                    let is_new_filter = !router.subscriptions.contains_key(topic.as_str());
+                    let subs = router
+                        .subscriptions
+                        .entry(Arc::from(topic.as_str()))
+                        .or_default();
+                    subs.retain(|sub| sub.client != id);
+                    subs.push(subscription.clone());
+                    if is_new_filter && topic.contains(['#', '+']) {
+                        router.wildcard_filters += 1;
+                    }
+                    if let Some(routes) = &shared.routes {
+                        routes.update(&router, std::iter::once(topic.as_str()));
+                    }
+                }
+                // Keep reading ACKs even after unsubscribe: sends may still be in flight.
+                client.needs_subscriber_acks |= requested > 0;
+                client.subscriptions.insert(topic.clone());
                 if let Some(session_id) = &client.persistent_id {
                     let session =
                         router
@@ -2617,36 +3014,55 @@ fn handle_packet(
                                     "persistent session missing",
                                 )
                             })?;
-                    session
-                        .subscriptions
-                        .insert(Arc::from(topic.as_str()), requested);
+                    session.subscriptions.insert(
+                        Arc::from(topic.as_str()),
+                        requested
+                            | (u8::from(no_local) << 2)
+                            | (u8::from(retain_as_published) << 3),
+                    );
                 }
-                let retained: Vec<_> = router
-                    .retained
-                    .iter()
-                    .filter(|(retained_topic, _)| matches_filter(&topic, retained_topic))
-                    .map(|(retained_topic, message)| {
-                        (
-                            Arc::from(retained_topic.as_str()),
-                            Payload::Shared(Arc::clone(&message.payload)),
-                            message.qos,
-                        )
-                    })
-                    .collect();
-                for (retained_topic, payload, qos) in retained {
-                    route_to_subscriber(
-                        &mut router,
-                        &subscription,
-                        id,
-                        &retained_topic,
-                        &payload,
-                        qos,
-                        true,
-                        batches,
-                        shared,
-                        None,
-                        wake_workers,
-                    )?;
+                let send_retained = !topic.starts_with("$share/")
+                    && match retain_handling {
+                        0 => true,
+                        1 => !existed_in_session,
+                        _ => false,
+                    };
+                if send_retained {
+                    let now = Instant::now();
+                    let retained: Vec<_> = router
+                        .retained
+                        .iter()
+                        .filter(|(retained_topic, message)| {
+                            message.expires_at.is_none_or(|exp| exp > now)
+                                && matches_filter(&topic, retained_topic)
+                        })
+                        .map(|(retained_topic, message)| {
+                            (
+                                Arc::from(retained_topic.as_str()),
+                                Payload::Shared(Arc::clone(&message.payload)),
+                                message.qos,
+                                message.expires_at,
+                                message.props.clone(),
+                            )
+                        })
+                        .collect();
+                    for (retained_topic, payload, qos, expires_at, props) in retained {
+                        route_to_subscriber(
+                            &mut router,
+                            &subscription,
+                            id,
+                            &retained_topic,
+                            &payload,
+                            qos,
+                            true,
+                            expires_at,
+                            props,
+                            batches,
+                            shared,
+                            None,
+                            wake_workers,
+                        )?;
+                    }
                 }
                 granted.push(requested);
             }
@@ -2668,11 +3084,32 @@ fn handle_packet(
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let mut pos = 2;
+            let mut sub_id = 0u32;
             if client.protocol == Protocol::V5 {
-                let property_length = *body.get(pos).ok_or(io::ErrorKind::InvalidData)?;
-                pos += 1;
-                if property_length != 0 {
-                    return reject_v5(client, 0x83, false);
+                let Ok(property_length) = varint_at(body, &mut pos) else {
+                    return reject_v5(client, 0x81, false);
+                };
+                let Some(end) = pos.checked_add(property_length).filter(|&n| n <= body.len()) else {
+                    return reject_v5(client, 0x81, false);
+                };
+                while pos < end {
+                    let Ok(prop) = varint_at(&body[..end], &mut pos) else {
+                        return reject_v5(client, 0x81, false);
+                    };
+                    if prop == 0x0b {
+                        if sub_id != 0 {
+                            return reject_v5(client, 0x82, false);
+                        }
+                        let Ok(val) = varint_at(&body[..end], &mut pos) else {
+                            return reject_v5(client, 0x81, false);
+                        };
+                        if val == 0 {
+                            return reject_v5(client, 0x82, false);
+                        }
+                        sub_id = val as u32;
+                    } else {
+                        return reject_v5(client, 0x83, false);
+                    }
                 }
                 if pos == body.len() {
                     return reject_v5(client, 0x81, false);
@@ -2687,7 +3124,18 @@ fn handle_packet(
                         session.subscriptions.remove(topic.as_str());
                     }
                 }
-                if let Some(list) = router.subscriptions.get_mut(topic.as_str()) {
+                if let Some((group, filter)) = parse_shared_filter(topic.as_str()) {
+                    let key = (Arc::from(group), Arc::from(filter));
+                    if let Some(entry) = router.shared_subs.get_mut(&key) {
+                        entry.subs.retain(|sub| sub.client != id);
+                        if entry.subs.is_empty() {
+                            router.shared_subs.remove(&key);
+                        }
+                    }
+                    shared
+                        .has_shared_subs
+                        .store(!router.shared_subs.is_empty(), Ordering::Relaxed);
+                } else if let Some(list) = router.subscriptions.get_mut(topic.as_str()) {
                     list.retain(|sub| sub.client != id);
                     if list.is_empty() {
                         router.subscriptions.remove(topic.as_str());
@@ -2776,6 +3224,35 @@ fn close_client(id: ClientId, client: &mut Client, poll: &Poll, shared: &Shared)
     }
 }
 
+#[cold]
+#[inline(never)]
+fn ws_process_input(client: &mut Client) -> io::Result<bool> {
+    if client.ws.is_none() {
+        client.ws = Some(Box::new(ws::WsState::default()));
+    }
+    let ws_state = client.ws.as_mut().unwrap();
+    ws_state.raw_in.extend_from_slice(&client.input);
+    client.input.clear();
+    if !ws_state.handshake_done {
+        if let Some(resp) = ws::try_handshake(&mut ws_state.raw_in)? {
+            client.output.extend_from_slice(&resp);
+            ws_state.handshake_done = true;
+            ws_state.framed_end = client.output.len();
+        } else {
+            return Ok(true);
+        }
+    }
+    let mut pong = Vec::new();
+    let closed = ws::decode_frames(&mut ws_state.raw_in, &mut client.input, &mut pong)?;
+    if !pong.is_empty() {
+        client.output.extend_from_slice(&pong);
+    }
+    if closed {
+        return Err(io::ErrorKind::ConnectionAborted.into());
+    }
+    Ok(false)
+}
+
 fn process_buffered_input(
     client: &mut Client,
     id: ClientId,
@@ -2787,6 +3264,11 @@ fn process_buffered_input(
     batches.active = Default::default();
     batches.required = Default::default();
     let mut wake_workers = masks::Workers::default();
+    if client.ws.is_some() || (!client.connected && client.input.starts_with(b"GET ")) {
+        if ws_process_input(client)? {
+            return Ok(());
+        }
+    }
     // Keep the backing storage alive while handle_packet mutates the client.
     let mut input = std::mem::take(&mut client.input);
     let mut consumed = 0;
@@ -2897,8 +3379,8 @@ fn process_buffered_input(
                     mpsc::TrySendError::Full(work) | mpsc::TrySendError::Disconnected(work) => work,
                 };
                 if let Work::Deliver(batch) = work {
-                    for delivery in batch {
-                        if let Some(completion) = delivery.completion {
+                    for mut delivery in batch {
+                        if let Some(completion) = delivery.meta.take_completion() {
                             completion.complete(false);
                         } else if delivery.qos == 0 {
                             shared.metrics.channel_drops.fetch_add(1, Ordering::Relaxed);
@@ -2967,7 +3449,7 @@ fn dispatch(
         let failed = loop {
             let mut delivery = batch.next().unwrap();
             let ack_index = delivery.ack_index;
-            let completion = delivery.completion.take();
+            let completion = delivery.meta.take_completion();
             let result = if let Some(client) = recipient.as_deref_mut() {
                 let bytes = delivery.payload.len();
                 let result = client.deliver(delivery, shared);
@@ -3252,6 +3734,9 @@ fn worker(
                         break;
                     }
                 }
+                if own.retry_will.load(Ordering::Acquire) {
+                    shared.router.lock().unwrap().wills.retry(&shared, index);
+                }
                 waiting.retain(|&token| {
                     let Some(client) = clients.get_mut(&token) else {
                         return false;
@@ -3524,6 +4009,7 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
             wake,
             depth: AtomicUsize::new(0),
             notified: AtomicBool::new(false),
+            retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
         });
     }
@@ -3539,6 +4025,7 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
         metrics: pressure::Metrics::default(),
         experimental_qos2: settings.qos2,
         experimental_mqtt5: settings.mqtt5,
+        has_shared_subs: AtomicBool::new(false),
         settings,
         #[cfg(feature = "security-preparation")]
         auth,
@@ -3738,12 +4225,14 @@ mod tests {
         let shared = Shared {
             settings: Settings::default(),
             routes: None,
+            has_shared_subs: AtomicBool::new(false),
             router: Mutex::new(RouterState::default()),
             workers: vec![WorkerHandle {
                 sender,
                 wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
                 depth: AtomicUsize::new(0),
                 notified: AtomicBool::new(false),
+                retry_will: AtomicBool::new(false),
                 retry_qos2: AtomicBool::new(false),
             }],
             metrics: pressure::Metrics::default(),
@@ -3777,7 +4266,7 @@ mod tests {
             shared.workers[0].depth.fetch_sub(1, Ordering::Relaxed);
             assert_eq!(batch.len(), 1);
             assert!(delivered.insert(batch[0].token));
-            batch[0].completion.as_ref().unwrap().complete(true);
+            batch[0].meta.completion_ref().unwrap().complete(true);
         }
         assert!(shared.workers[0].retry_qos2.load(Ordering::Relaxed));
         assert_eq!(shared.metrics.required_retries.load(Ordering::Relaxed), 1);
@@ -3798,6 +4287,9 @@ mod tests {
             router.subscriptions.insert(Arc::from("a"), vec![Subscription {
                 client: target,
                 qos,
+                no_local: false,
+                retain_as_published: false,
+                sub_id: 0,
                 persistent_id: None,
                 #[cfg(feature = "security-preparation")]
                 principal: None,
@@ -3805,6 +4297,7 @@ mod tests {
             let routes = routes::Routes::default();
             routes.update(&router, ["a"].into_iter());
             let shared = Shared {
+            has_shared_subs: AtomicBool::new(false),
                 settings: Settings::default(),
                 routes: Some(routes),
                 router: Mutex::new(router),
@@ -3813,6 +4306,7 @@ mod tests {
                     wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
                     depth: AtomicUsize::new(0),
                     notified: AtomicBool::new(false),
+                    retry_will: AtomicBool::new(false),
                     retry_qos2: AtomicBool::new(false),
                 }],
                 metrics: pressure::Metrics::default(),
@@ -3837,7 +4331,7 @@ mod tests {
             client.flush_ready_acks().unwrap();
             drive_pending_qos2(&mut client, source, &shared).unwrap();
             assert!(client.output.is_empty());
-            let receipt = batch[0].completion.as_ref().unwrap();
+            let receipt = batch[0].meta.completion_ref().unwrap();
             receipt.accepted.store(1, Ordering::Relaxed);
             assert!(receipt.complete(true));
             client.flush_ready_acks().unwrap();
@@ -3856,6 +4350,7 @@ mod tests {
             wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
             depth: AtomicUsize::new(0),
             notified: AtomicBool::new(false),
+            retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3907,6 +4402,7 @@ mod tests {
             payload: Payload::from(&b"x"[..]),
             qos,
             retain: false,
+            v5: None,
             completion,
         };
         batches.push(64, delivery(0, None));
@@ -3930,6 +4426,9 @@ mod tests {
                 token: 77,
             },
             qos: 1,
+            no_local: false,
+            retain_as_published: false,
+            sub_id: 0,
             persistent_id: None,
             #[cfg(feature = "security-preparation")]
             principal: None,
@@ -3949,13 +4448,13 @@ mod tests {
         }
         let queue = &batches.queues[1];
         assert_eq!(client.pending_acks.len(), 2);
-        assert_eq!(queue.iter().filter(|d| d.completion.is_some()).count(), 2);
-        let second = queue[66].completion.as_ref().unwrap();
+        assert_eq!(queue.iter().filter(|d| d.meta.has_completion()).count(), 2);
+        let second = queue[66].meta.completion_ref().unwrap();
         second.accepted.store(0b101, Ordering::Relaxed);
         second.complete(true);
         client.flush_ready_acks().unwrap();
         assert!(client.output.is_empty());
-        let first = queue[63].completion.as_ref().unwrap();
+        let first = queue[63].meta.completion_ref().unwrap();
         first.accepted.store(u64::MAX, Ordering::Relaxed);
         first.complete(true);
         assert!(client.flush_ready_acks().is_err());
@@ -4006,6 +4505,7 @@ mod tests {
         let wake = Arc::new(Waker::new(poll.registry(), WAKE).unwrap());
         let (sender, receiver) = mpsc::sync_channel(WORK_QUEUE_CAPACITY);
         let shared = Shared {
+            has_shared_subs: AtomicBool::new(false),
             settings:Settings::default(),
             routes: Some(routes::Routes::default()),
             router: Mutex::new(RouterState::default()),
@@ -4014,6 +4514,7 @@ mod tests {
                 wake,
                 depth: AtomicUsize::new(0),
                 notified: AtomicBool::new(false),
+                retry_will: AtomicBool::new(false),
                 retry_qos2: AtomicBool::new(false),
             }],
             metrics: pressure::Metrics::default(),

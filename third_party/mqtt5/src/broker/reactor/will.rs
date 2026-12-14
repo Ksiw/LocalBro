@@ -91,6 +91,8 @@ impl Will {
                     RetainedMessage {
                         qos: self.qos,
                         payload: self.payload.retained(),
+                        expires_at: None,
+                        props: None,
                     },
                 );
             } else {
@@ -116,7 +118,9 @@ impl Will {
                 }
                 let target = sub.client.worker;
                 if batches.size(target) >= MAX_BATCH_DELIVERIES {
-                    send(shared, target, std::mem::take(&mut batches.queues[target]));
+                    router
+                        .wills
+                        .send(shared, target, std::mem::take(&mut batches.queues[target]));
                 }
                 if route_to_subscriber(
                     router,
@@ -126,6 +130,8 @@ impl Will {
                     &self.payload,
                     self.qos,
                     false,
+                    None,
+                    None,
                     &mut batches,
                     shared,
                     None,
@@ -149,7 +155,7 @@ impl Will {
         }
         for (worker, queue) in batches.queues.into_iter().enumerate() {
             if !queue.is_empty() {
-                send(shared, worker, queue);
+                router.wills.send(shared, worker, queue);
             }
         }
         for target in wake.iter() {
@@ -158,25 +164,100 @@ impl Will {
     }
 }
 
-fn send(shared: &Shared, worker: usize, queue: Vec<Delivery>) {
-    let count = queue.len();
-    if shared.workers[worker]
-        .enqueue(queue, &shared.metrics)
-        .is_err()
-    {
-        shared
-            .metrics
-            .channel_drops
-            .fetch_add(count as u64, Ordering::Relaxed);
-    }
-}
-
+// Only undelivered worker batches are held here. Router lock serializes
+// producers and retries. Never repeat the retained or offline writes.
+const MAX_RETRY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_RETRY_ITEMS: usize = 65536;
 #[derive(Default)]
 pub(super) struct Wills {
     entries: HashMap<Arc<str>, Will>,
     deadlines: std::collections::BTreeSet<(Instant, Arc<str>)>,
+    pending: HashMap<usize, VecDeque<(Vec<Delivery>, usize)>>,
+    bytes: usize,
+    items: usize,
 }
 impl Wills {
+    fn send(&mut self, shared: &Shared, worker: usize, batch: Vec<Delivery>) {
+        let dest = &shared.workers[worker];
+        let n = batch.len();
+        let batch = if self.pending.contains_key(&worker) {
+            batch
+        } else {
+            match dest.enqueue(batch, &shared.metrics) {
+                Ok(()) => return,
+                Err(mpsc::TrySendError::Full(Work::Deliver(v))) => v,
+                Err(_) => {
+                    shared
+                        .metrics
+                        .channel_drops
+                        .fetch_add(n as u64, Ordering::Relaxed);
+                    return;
+                }
+            }
+        };
+        let cost = batch.capacity() * std::mem::size_of::<Delivery>()
+            + batch
+                .iter()
+                .map(|d| d.payload.len() + d.topic.len())
+                .sum::<usize>();
+        if self.bytes + cost > MAX_RETRY_BYTES || self.items + n > MAX_RETRY_ITEMS {
+            shared
+                .metrics
+                .channel_drops
+                .fetch_add(n as u64, Ordering::Relaxed);
+            return;
+        }
+        self.bytes += cost;
+        self.items += n;
+        shared
+            .metrics
+            .will_deferred
+            .fetch_add(n as u64, Ordering::Relaxed);
+        self.pending
+            .entry(worker)
+            .or_default()
+            .push_back((batch, cost));
+        if !dest.retry_will.swap(true, Ordering::Release) {
+            let _ = dest.wake.wake();
+        }
+    }
+
+    pub(super) fn retry(&mut self, shared: &Shared, worker: usize) {
+        let dest = &shared.workers[worker];
+        let queue = self.pending.get_mut(&worker).expect("pending Will worker");
+        for _ in 0..WORK_QUEUE_CAPACITY {
+            let Some((batch, cost)) = queue.pop_front() else {
+                break;
+            };
+            let n = batch.len();
+            match dest.enqueue(batch, &shared.metrics) {
+                Ok(()) => {
+                    shared
+                        .metrics
+                        .will_requeued
+                        .fetch_add(n as u64, Ordering::Relaxed);
+                }
+                Err(mpsc::TrySendError::Full(Work::Deliver(v))) => {
+                    queue.push_front((v, cost));
+                    break;
+                }
+                Err(_) => {
+                    shared
+                        .metrics
+                        .channel_drops
+                        .fetch_add(n as u64, Ordering::Relaxed);
+                }
+            }
+            self.bytes -= cost;
+            self.items -= n;
+        }
+        if queue.is_empty() {
+            self.pending.remove(&worker);
+            dest.retry_will.store(false, Ordering::Release);
+        } else {
+            let _ = dest.wake.wake();
+        }
+    }
     pub(super) fn insert(&mut self, id: &str, will: Will) {
         self.entries.insert(Arc::from(id), will);
     }
@@ -234,4 +315,70 @@ pub(super) fn normal_disconnect(client: &Client, id: ClientId, shared: &Shared) 
     if let Some(name) = &client.client_id {
         shared.router.lock().unwrap().wills.cancel(name, id);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn full_worker_retries_wills_in_order_without_repeating_accepted_batches() {
+    let poll = Poll::new().unwrap();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let shared = Shared {
+        settings: Settings::default(),
+        routes: None,
+        router: Mutex::new(RouterState::default()),
+        workers: vec![WorkerHandle {
+            sender,
+            wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
+            depth: AtomicUsize::new(0),
+            notified: AtomicBool::new(false),
+            retry_will: AtomicBool::new(false),
+            retry_qos2: AtomicBool::new(false),
+        }],
+        metrics: pressure::Metrics::default(),
+        experimental_qos2: true,
+        experimental_mqtt5: false,
+        has_shared_subs: std::sync::atomic::AtomicBool::new(false),
+        #[cfg(feature = "security-preparation")]
+        auth: None,
+    };
+    let make = |token| {
+        vec![Delivery {
+            token,
+            topic: DeliveryTopic::from(&Arc::from("will")),
+            payload: Payload::from(&b"hello"[..]),
+            qos: 2,
+            retain: false,
+            v5: None,
+            completion: None,
+            ack_index: 0,
+        }]
+    };
+    let mut wills = Wills::default();
+    for token in 1..=3 {
+        wills.send(&shared, 0, make(token));
+    }
+    wills.retry(&shared, 0);
+    assert_eq!(wills.items, 2);
+    for token in 1..=3 {
+        let Work::Deliver(batch) = receiver.try_recv().unwrap() else {
+            panic!()
+        };
+        shared.workers[0].depth.fetch_sub(1, Ordering::Relaxed);
+        assert_eq!(batch[0].token, token);
+        if token != 3 {
+            wills.retry(&shared, 0);
+        }
+    }
+    assert!(receiver.try_recv().is_err());
+    assert_eq!((wills.bytes, wills.items), (0, 0));
+    assert!(!shared.workers[0].retry_will.load(Ordering::Acquire));
+    assert_eq!(shared.metrics.will_requeued.load(Ordering::Relaxed), 2);
+    shared.workers[0]
+        .sender
+        .try_send(Work::Disconnect(99))
+        .unwrap();
+    wills.bytes = MAX_RETRY_BYTES;
+    wills.send(&shared, 0, make(4));
+    assert!(wills.pending.is_empty());
+    assert_eq!(shared.metrics.channel_drops.load(Ordering::Relaxed), 1);
 }
