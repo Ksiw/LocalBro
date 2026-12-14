@@ -1,0 +1,75 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 9K of event 'cpu-clock:u'
+# Event count (approx.): 19318637120
+#
+# Overhead       Samples  Shared Object     Symbol                                                                                                                                                              IPC   [IPC Coverage]
+# ........  ............  ................  ..................................................................................................................................................................  ....................
+#
+     8.29%           799  arm-slot          [.] mqtt5::broker::reactor::handle_packet                                                                                                                           -      -
+     8.10%           781  arm-slot          [.] __aarch64_ldadd8_rel                                                                                                                                            -      -
+     7.80%           752  arm-slot          [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch                                                                                                         -      -
+     5.68%           548  arm-slot          [.] mqtt5::broker::reactor::qos2::Incoming<T>::insert                                                                                                               -      -
+     4.33%           417  arm-slot          [.] mqtt5::broker::reactor::worker                                                                                                                                  -      -
+     4.02%           388  arm-slot          [.] mqtt5::broker::reactor::dispatch                                                                                                                                -      -
+     3.46%           334  arm-slot          [.] __aarch64_ldadd8_acq_rel                                                                                                                                        -      -
+     3.45%           333  libc.so.6         [.] cfree                                                                                                                                                           -      -
+     3.03%           292  arm-slot          [.] mqtt5::broker::client_handler::packet_ids::PacketIds::remove                                                                                                    -      -
+     2.91%           281  arm-slot          [.] __aarch64_ldadd8_relax                                                                                                                                          -      -
+     2.90%           280  arm-slot          [.] mqtt5::broker::client_handler::packet_ids::PacketIds::insert                                                                                                    -      -
+     2.69%           259  libc.so.6         [.] malloc                                                                                                                                                          -      -
+     2.60%           251  libc.so.6         [.] 0x0000000000095d74                                                                                                                                              -      -
+     2.30%           222  arm-slot          [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get                                                                                                                  -      -
+     2.09%           201  arm-slot          [.] mqtt5::broker::reactor::Client::drain_pending                                                                                                                   -      -
+     1.98%           191  arm-slot          [.] mqtt5::broker::reactor::poll_qos2                                                                                                                               -      -
+     1.78%           172  arm-slot          [.] mqtt5::broker::reactor::Client::queue_publish                                                                                                                   -      -
+     1.75%           169  arm-slot          [.] mqtt5::broker::reactor::Client::prepare_output                                                                                                                  -      -
+     1.61%           155  arm-slot          [.] mqtt5::broker::reactor::routes::Routes::visit_inner                                                                                                             -      -
+     1.45%           140  arm-slot          [.] mqtt5::broker::client_handler::packet_ids::PacketIds::contains                                                                                                  -      -
+     1.37%           132  arm-slot          [.] mqtt5::broker::reactor::Batches::push                                                                                                                           -      -
+     1.14%           110  arm-slot          [.] core::hash::BuildHasher::hash_one                                                                                                                               -      -
+     0.95%            92  libc.so.6         [.] 0x0000000000095064                                                                                                                                              -      -
+     0.94%            91  libc.so.6         [.] 0x0000000000095d70                                                                                                                                              -      -
+     0.89%            86  arm-slot          [.] mqtt5::broker::reactor::drive_client                                                                                                                            -      -
+     0.87%            84  arm-slot          [.] core::str::converts::from_utf8                                                                                                                                  -      -
+     0.86%            83  arm-slot          [.] mqtt5::broker::reactor::Client::queue                                                                                                                           -      -
+     0.80%            77  arm-slot          [.] mqtt5::broker::reactor::masks::Workers::mark                                                                                                                    -      -
+     0.75%            72  arm-slot          [.] mqtt5::broker::reactor::str_at                                                                                                                                  -      -
+     0.71%            68  arm-slot          [.] mqtt5::broker::reactor::Batches::receipt                                                                                                                        -      -
+     0.70%            67  arm-slot          [.] core::str::pattern::Pattern::is_contained_in                                                                                                                    -      -
+     0.63%            61  arm-slot          [.] _ZN4core3ptr98drop_in_place$LT$mqtt5..broker..reactor..qos2..Entry$LT$mqtt5..broker..reactor..Qos2Target$GT$$GT$17hea215e4f2b44172cE.llvm.10000687955326621263  -      -
+     0.62%            60  arm-slot          [.] mqtt5::broker::reactor::qos2::Incoming<T>::batch                                                                                                                -      -
+     0.60%            58  libc.so.6         [.] 0x00000000001435ec                                                                                                                                              -      -
+     0.59%            57  libc.so.6         [.] 0x000000000014358c                                                                                                                                              -      -
+     0.57%            55  libc.so.6         [.] 0x000000000008ef6c                                                                                                                                              -      -
+     0.56%            54  arm-slot          [.] _ZN71_$LT$core..hash..sip..Hasher$LT$S$GT$$u20$as$u20$core..hash..Hasher$GT$5write17h5e9f8fc5eb3f040aE.llvm.14895803431147797126                                -      -
+     0.54%            52  arm-slot          [.] <core::slice::iter::Iter<T> as core::iter::traits::iterator::Iterator>::all                                                                                     -      -
+     0.51%            49  arm-slot          [.] <mqtt5::broker::reactor::Payload as core::convert::From<&[u8]>>::from                                                                                           -      -
+     0.45%            43  libc.so.6         [.] memcmp                                                                                                                                                          -      -
+     0.40%            39  arm-slot          [.] core::ptr::drop_in_place<alloc::vec::Vec<(alloc::sync::Arc<str>,mqtt5::broker::reactor::ClientId,u8)>>                                                          -      -
+     0.40%            39  libc.so.6         [.] 0x0000000000096060                                                                                                                                              -      -
+     0.38%            37  arm-slot          [.] alloc::sync::Arc<[T]>::copy_from_slice                                                                                                                          -      -
+     0.37%            36  arm-slot          [.] core::ptr::drop_in_place<alloc::vec::drain::Drain<(alloc::sync::Arc<str>,mqtt5::broker::reactor::ClientId,u8)>>                                                 -      -
+     0.35%            34  arm-slot          [.] alloc::sync::Arc<T,A>::drop_slow                                                                                                                                -      -
+     0.31%            30  arm-slot          [.] alloc::sync::Arc<T,A>::drop_slow                                                                                                                                -      -
+     0.30%            29  arm-slot          [.] alloc::collections::vec_deque::VecDeque<T,A>::push_back_mut                                                                                                     -      -
+     0.29%            28  libc.so.6         [.] 0x0000000000095060                                                                                                                                              -      -
+     0.27%            26  arm-slot          [.] _RNvCshXwFllX56pT_7___rustc11___rdl_alloc                                                                                                                       -      -
+     0.27%            26  libc.so.6         [.] 0x00000000000a3080                                                                                                                                              -      -
+     0.26%            25  arm-slot          [.] core::ptr::drop_in_place<mqtt5::broker::reactor::Delivery>                                                                                                      -      -
+     0.23%            22  arm-slot          [.] alloc::alloc::exchange_malloc                                                                                                                                   -      -
+     0.22%            21  arm-slot          [.] malloc@plt                                                                                                                                                      -      -
+     0.22%            21  arm-slot          [.] memcpy@plt                                                                                                                                                      -      -
+     0.22%            21  libc.so.6         [.] 0x00000000000a30d0                                                                                                                                              -      -
+     0.19%            18  arm-slot          [.] <hashbrown::raw::RawTable<T,A> as core::ops::drop::Drop>::drop                                                                                                  -      -
+     0.18%            17  libc.so.6         [.] 0x00000000000a30d8                                                                                                                                              -      -
+     0.17%            16  libc.so.6         [.] 0x0000000000143588                                                                                                                                              -      -
+     0.16%            15  libc.so.6         [.] 0x0000000000143578                                                                                                                                              -      -
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

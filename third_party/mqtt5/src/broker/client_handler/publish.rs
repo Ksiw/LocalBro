@@ -16,7 +16,6 @@ use crate::transport::packet_io::encode_packet_to_buffer;
 use crate::transport::PacketIo;
 use crate::QoS;
 use crate::Transport;
-use bytes::BytesMut;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
@@ -27,7 +26,38 @@ use crate::broker::router::RoutableMessage;
 
 use super::{ClientHandler, InflightPublish};
 
+const MAX_OUTBOUND_BATCH_BYTES: usize = 256 * 1024;
+
+#[cfg(test)]
+#[path = "publish_batch_tests.rs"]
+mod tests;
+
 impl ClientHandler {
+    async fn track_outbound(&mut self, publish: &PublishPacket) {
+        let Some(id) = publish.packet_id else { return };
+        if publish.qos == QoS::AtMostOnce {
+            return;
+        }
+        self.outbound_ids.insert(id);
+        if publish.qos != QoS::ExactlyOnce {
+            return;
+        }
+        self.outbound_qos2.insert(id, publish.clone());
+        if self.should_persist_inflight() {
+            if let Some(ref storage) = self.storage {
+                let inflight = InflightMessage::from_publish(
+                    publish,
+                    self.client_id.as_ref().unwrap().clone(),
+                    InflightDirection::Outbound,
+                    InflightPhase::AwaitingPubrec,
+                );
+                if let Err(e) = storage.store_inflight_message(inflight).await {
+                    debug!("failed to persist outbound inflight {id}: {e}");
+                }
+            }
+        }
+    }
+
     pub(super) async fn send_routable_batch(
         &mut self,
         messages: &mut Vec<RoutableMessage>,
@@ -42,14 +72,14 @@ impl ClientHandler {
 
         let mut encoded = std::mem::take(&mut self.batch_buffer);
         encoded.clear();
-        let mut sent_payload_sizes = std::mem::take(&mut self.batch_payload_sizes);
-        sent_payload_sizes.clear();
+        let mut publish_count = 0;
+        let mut payload_bytes = 0;
 
         let res = async {
             for message in messages.drain(..) {
                 let mut publish = message.publish;
                 if publish.qos != QoS::AtMostOnce {
-                    if self.outbound_inflight.len() >= usize::from(self.client_receive_maximum) {
+                    if self.outbound_ids.len() >= usize::from(self.client_receive_maximum) {
                         if let Some(ref storage) = self.storage {
                             let client_id = self.client_id.as_ref().unwrap();
                             let queued_msg = QueuedMessage::new(
@@ -63,75 +93,67 @@ impl ClientHandler {
                         continue;
                     }
 
-                    if publish.packet_id.is_none() {
-                        publish.packet_id = Some(self.next_packet_id());
-                    }
-
-                    if let Some(packet_id) = publish.packet_id {
-                        self.outbound_inflight.insert(packet_id, publish.clone());
-                        if publish.qos == QoS::ExactlyOnce && self.should_persist_inflight() {
-                            if let Some(ref storage) = self.storage {
-                                let inflight = InflightMessage::from_publish(
-                                    &publish,
-                                    self.client_id.as_ref().unwrap().clone(),
-                                    InflightDirection::Outbound,
-                                    InflightPhase::AwaitingPubrec,
-                                );
-                                if let Err(e) = storage.store_inflight_message(inflight).await {
-                                    debug!("failed to persist outbound inflight {packet_id}: {e}");
-                                }
-                            }
-                        }
-                    }
+                    publish.packet_id = Some(self.outbound_packet_id(publish.packet_id)?);
                 }
 
                 let payload_size = publish.payload.len();
-                self.write_buffer.clear();
-                encode_packet_to_buffer(&Packet::Publish(publish), &mut self.write_buffer)?;
+                let packet_start = encoded.len();
+                let packet = Packet::Publish(publish);
+                encode_packet_to_buffer(&packet, &mut encoded)?;
+                let packet_size = encoded.len() - packet_start;
                 if let Some(max) = self.client_max_packet_size {
-                    if self.write_buffer.len() > max as usize {
+                    if packet_size > max as usize {
                         debug!(
-                            packet_size = self.write_buffer.len(),
+                            packet_size,
                             max_packet_size = max,
                             "Discarding PUBLISH exceeding client Maximum Packet Size"
                         );
+                        encoded.truncate(packet_start);
                         continue;
                     }
                 }
 
-                if !encoded.is_empty() && encoded.len() + self.write_buffer.len() > 256 * 1024 {
-                    self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
-                        .await?;
+                if let Packet::Publish(ref publish) = packet {
+                    self.track_outbound(publish).await;
                 }
-                encoded.extend_from_slice(&self.write_buffer);
-                sent_payload_sizes.push(payload_size);
+                if packet_start > 0 && encoded.len() > MAX_OUTBOUND_BATCH_BYTES {
+                    self.write_publish_batch(
+                        &encoded[..packet_start],
+                        publish_count,
+                        payload_bytes,
+                    )
+                    .await?;
+                    // Only a packet crossing the batch boundary needs to move.
+                    encoded.copy_within(packet_start.., 0);
+                    encoded.truncate(packet_size);
+                    publish_count = 0;
+                    payload_bytes = 0;
+                }
+                publish_count += 1;
+                payload_bytes += payload_size;
             }
 
-            self.flush_qos0_batch(&mut encoded, &mut sent_payload_sizes)
+            self.write_publish_batch(&encoded, publish_count, payload_bytes)
                 .await
         }
         .await;
 
         encoded.clear();
-        sent_payload_sizes.clear();
         self.batch_buffer = encoded;
-        self.batch_payload_sizes = sent_payload_sizes;
         res
     }
 
-    async fn flush_qos0_batch(
+    async fn write_publish_batch(
         &mut self,
-        encoded: &mut BytesMut,
-        payload_sizes: &mut Vec<usize>,
+        encoded: &[u8],
+        publish_count: u64,
+        payload_bytes: usize,
     ) -> Result<()> {
         if encoded.is_empty() {
             return Ok(());
         }
         self.transport.write(encoded).await?;
-        for payload_size in payload_sizes.drain(..) {
-            self.stats.publish_sent(payload_size);
-        }
-        encoded.clear();
+        self.stats.publish_batch_sent(publish_count, payload_bytes);
         Ok(())
     }
 
@@ -568,7 +590,9 @@ impl ClientHandler {
     }
 
     pub(super) async fn handle_puback(&mut self, puback: &PubAckPacket) {
-        if self.outbound_inflight.remove(&puback.packet_id).is_some() {
+        if !self.outbound_qos2.contains_key(&puback.packet_id)
+            && self.outbound_ids.remove(&puback.packet_id)
+        {
             if self.should_persist_inflight() {
                 if let Some(ref storage) = self.storage {
                     if let Err(e) = storage
@@ -588,7 +612,7 @@ impl ClientHandler {
             }
             tracing::trace!(
                 packet_id = puback.packet_id,
-                inflight = self.outbound_inflight.len(),
+                inflight = self.outbound_ids.len(),
                 "Released outbound flow control quota on PUBACK"
             );
 
@@ -610,7 +634,7 @@ impl ClientHandler {
     pub(super) async fn handle_pubrec(&mut self, pubrec: PubRecPacket) -> Result<()> {
         if self.should_persist_inflight() {
             if let Some(ref storage) = self.storage {
-                if let Some(publish) = self.outbound_inflight.get(&pubrec.packet_id) {
+                if let Some(publish) = self.outbound_qos2.get(&pubrec.packet_id) {
                     let inflight = InflightMessage::from_publish(
                         publish,
                         self.client_id.as_ref().unwrap().clone(),
@@ -670,7 +694,8 @@ impl ClientHandler {
     }
 
     pub(super) async fn handle_pubcomp(&mut self, pubcomp: &PubCompPacket) {
-        if self.outbound_inflight.remove(&pubcomp.packet_id).is_some() {
+        if self.outbound_qos2.remove(&pubcomp.packet_id).is_some() {
+            self.outbound_ids.remove(&pubcomp.packet_id);
             if self.should_persist_inflight() {
                 if let Some(ref storage) = self.storage {
                     if let Err(e) = storage
@@ -690,7 +715,7 @@ impl ClientHandler {
             }
             tracing::trace!(
                 packet_id = pubcomp.packet_id,
-                inflight = self.outbound_inflight.len(),
+                inflight = self.outbound_ids.len(),
                 "Released outbound flow control quota on PUBCOMP"
             );
 
@@ -718,7 +743,7 @@ impl ClientHandler {
         };
 
         let available_slots =
-            usize::from(self.client_receive_maximum).saturating_sub(self.outbound_inflight.len());
+            usize::from(self.client_receive_maximum).saturating_sub(self.outbound_ids.len());
         if available_slots == 0 {
             return;
         }
@@ -773,7 +798,7 @@ impl ClientHandler {
 
     pub(super) async fn send_publish(&mut self, mut publish: PublishPacket) -> Result<()> {
         if publish.qos != QoS::AtMostOnce {
-            if self.outbound_inflight.len() >= usize::from(self.client_receive_maximum) {
+            if self.outbound_ids.len() >= usize::from(self.client_receive_maximum) {
                 if let Some(ref storage) = self.storage {
                     let client_id = self.client_id.as_ref().unwrap();
                     let queued_msg =
@@ -781,7 +806,7 @@ impl ClientHandler {
                     storage.queue_message(queued_msg).await?;
                     debug!(
                         client_id = %client_id,
-                        inflight = self.outbound_inflight.len(),
+                        inflight = self.outbound_ids.len(),
                         max = self.client_receive_maximum,
                         "Message queued due to receive maximum limit"
                     );
@@ -789,26 +814,7 @@ impl ClientHandler {
                 return Ok(());
             }
 
-            if publish.packet_id.is_none() {
-                publish.packet_id = Some(self.next_packet_id());
-            }
-
-            if let Some(packet_id) = publish.packet_id {
-                self.outbound_inflight.insert(packet_id, publish.clone());
-                if publish.qos == QoS::ExactlyOnce && self.should_persist_inflight() {
-                    if let Some(ref storage) = self.storage {
-                        let inflight = InflightMessage::from_publish(
-                            &publish,
-                            self.client_id.as_ref().unwrap().clone(),
-                            InflightDirection::Outbound,
-                            InflightPhase::AwaitingPubrec,
-                        );
-                        if let Err(e) = storage.store_inflight_message(inflight).await {
-                            debug!("failed to persist outbound inflight {packet_id}: {e}");
-                        }
-                    }
-                }
-            }
+            publish.packet_id = Some(self.outbound_packet_id(publish.packet_id)?);
         }
 
         let payload_size = publish.payload.len();
@@ -824,7 +830,8 @@ impl ClientHandler {
         #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
         let topic_name = publish.topic_name.clone();
         self.write_buffer.clear();
-        encode_packet_to_buffer(&Packet::Publish(publish), &mut self.write_buffer)?;
+        let packet = Packet::Publish(publish);
+        encode_packet_to_buffer(&packet, &mut self.write_buffer)?;
         if let Some(max) = self.client_max_packet_size {
             if self.write_buffer.len() > max as usize {
                 debug!(
@@ -834,6 +841,9 @@ impl ClientHandler {
                 );
                 return Ok(());
             }
+        }
+        if let Packet::Publish(ref publish) = packet {
+            self.track_outbound(publish).await;
         }
         #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
         self.write_publish_bytes(&topic_name, qos).await?;
@@ -904,8 +914,8 @@ impl ClientHandler {
                         InflightPhase::AwaitingPubrec => {
                             let mut publish = msg.to_publish_packet();
                             publish.dup = true;
-                            self.outbound_inflight
-                                .insert(msg.packet_id, publish.clone());
+                            self.outbound_ids.insert(msg.packet_id);
+                            self.outbound_qos2.insert(msg.packet_id, publish.clone());
                             self.write_buffer.clear();
                             encode_packet_to_buffer(
                                 &Packet::Publish(publish),
@@ -915,7 +925,8 @@ impl ClientHandler {
                         }
                         InflightPhase::AwaitingPubcomp => {
                             let publish = msg.to_publish_packet();
-                            self.outbound_inflight.insert(msg.packet_id, publish);
+                            self.outbound_ids.insert(msg.packet_id);
+                            self.outbound_qos2.insert(msg.packet_id, publish);
                             let mut pubrel = PubRelPacket::new(msg.packet_id);
                             pubrel.reason_code = ReasonCode::Success;
                             self.transport.write_packet(Packet::PubRel(pubrel)).await?;
@@ -929,7 +940,6 @@ impl ClientHandler {
                     }
                 }
             }
-            self.advance_packet_id_past_inflight();
         }
         Ok(())
     }

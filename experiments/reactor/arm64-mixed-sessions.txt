@@ -1,0 +1,27 @@
+restored 858838
+Experimental MQTT 3.1.1 reactor on 192.168.0.17:22883, 8 workers
+delivery: required_retries=0 required_queue_disconnects=0 recipient_errors=0
+routing: snapshot=131072 locked=0 samples=0 acquire_ns_total=0
+traffic: qos0_received=0 qos0_encoded=0 written_bytes=6820352 unsent_bytes=0
+pressure: output_drops=0 batch_drops=0 channel_drops=0 missing_recipient=0 pauses=0 max_output_bytes=1216 max_pending_messages=0 max_batch_messages=64 max_worker_batches=61
+Experimental MQTT 3.1.1 reactor on 192.168.0.17:22883, 8 workers
+delivery: required_retries=0 required_queue_disconnects=0 recipient_errors=0
+routing: snapshot=0 locked=131072 samples=0 acquire_ns_total=0
+traffic: qos0_received=0 qos0_encoded=0 written_bytes=6828544 unsent_bytes=0
+pressure: output_drops=0 batch_drops=0 channel_drops=0 missing_recipient=0 pauses=0 max_output_bytes=0 max_pending_messages=0 max_batch_messages=0 max_worker_batches=0
+Experimental MQTT 3.1.1 reactor on 192.168.0.17:22883, 8 workers
+delivery: required_retries=1338 required_queue_disconnects=0 recipient_errors=0
+routing: snapshot=65536 locked=65536 samples=0 acquire_ns_total=0
+traffic: qos0_received=0 qos0_encoded=0 written_bytes=6824448 unsent_bytes=0
+pressure: output_drops=0 batch_drops=0 channel_drops=0 missing_recipient=0 pauses=0 max_output_bytes=1216 max_pending_messages=0 max_batch_messages=64 max_worker_batches=64
+Experimental MQTT 3.1.1 reactor on 192.168.0.17:22883, 8 workers
+delivery: required_retries=780 required_queue_disconnects=0 recipient_errors=0
+routing: snapshot=65536 locked=65536 samples=0 acquire_ns_total=0
+traffic: qos0_received=0 qos0_encoded=0 written_bytes=6824448 unsent_bytes=0
+pressure: output_drops=0 batch_drops=0 channel_drops=0 missing_recipient=0 pauses=0 max_output_bytes=1216 max_pending_messages=0 max_batch_messages=64 max_worker_batches=64
+Experimental MQTT 3.1.1 reactor on 192.168.0.17:22883, 8 workers
+delivery: required_retries=1346 required_queue_disconnects=0 recipient_errors=0
+routing: snapshot=65536 locked=65536 samples=0 acquire_ns_total=0
+traffic: qos0_received=0 qos0_encoded=0 written_bytes=6824448 unsent_bytes=0
+pressure: output_drops=0 batch_drops=0 channel_drops=0 missing_recipient=0 pauses=0 max_output_bytes=1216 max_pending_messages=0 max_batch_messages=64 max_worker_batches=64
+Experimental MQTT 3.1.1 reactor on 192.168.0.17:22883, 4 workers

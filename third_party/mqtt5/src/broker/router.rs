@@ -215,8 +215,12 @@ impl Subscription {
             && !self.no_local
             && !self.change_only
             && self.flow_id.is_none()
-            && self.protocol_version == ProtocolVersion::V5
     }
+}
+
+struct FastBitmask {
+    protocol_version: u8,
+    words: Vec<u64>,
 }
 
 /// Message router for the broker
@@ -229,8 +233,8 @@ pub struct MessageRouter {
     fast_clients: Arc<ArcSwap<HashMap<String, ClientSenders>>>,
     client_slots: Arc<RwLock<HashMap<String, usize>>>,
     slot_senders: Arc<ArcSwap<Vec<Option<ClientSenders>>>>,
-    exact_bitmasks: Arc<ArcSwap<HashMap<String, Arc<Vec<u64>>>>>,
-    root_wildcard_bitmask: Arc<ArcSwapOption<Vec<u64>>>,
+    exact_bitmasks: Arc<ArcSwap<HashMap<String, Arc<FastBitmask>>>>,
+    root_wildcard_bitmask: Arc<ArcSwapOption<FastBitmask>>,
     storage: Option<Arc<DynamicStorage>>,
     share_group_counters: Arc<RwLock<HashMap<String, Arc<AtomicUsize>>>>,
     event_handler: Option<Arc<dyn BrokerEventHandler>>,
@@ -336,8 +340,12 @@ impl MessageRouter {
     fn simple_bitmask(
         subscriptions: &[Arc<Subscription>],
         slots: &HashMap<String, usize>,
-    ) -> Option<Vec<u64>> {
-        if !subscriptions.iter().all(|sub| sub.supports_fast_qos0()) {
+    ) -> Option<FastBitmask> {
+        let version = subscriptions.first()?.protocol_version;
+        if !subscriptions
+            .iter()
+            .all(|sub| sub.supports_fast_qos0() && sub.protocol_version == version)
+        {
             return None;
         }
         let mut words = Vec::new();
@@ -351,7 +359,10 @@ impl MessageRouter {
                 words[word_idx] |= 1u64 << bit_idx;
             }
         }
-        (!words.is_empty()).then_some(words)
+        (!words.is_empty()).then_some(FastBitmask {
+            protocol_version: version.as_u8(),
+            words,
+        })
     }
 
     pub fn rebuild_bitmasks(&self) {
@@ -900,7 +911,9 @@ impl MessageRouter {
                 let mut exact = (**self.exact_subscriptions.load()).clone();
                 for (filter, subs) in exact.iter_mut() {
                     let before = subs.len();
-                    subs.retain(|sub| !(sub.client_id == client_id && sub.flow_id == Some(flow_id)));
+                    subs.retain(|sub| {
+                        !(sub.client_id == client_id && sub.flow_id == Some(flow_id))
+                    });
                     if subs.len() < before {
                         removed_filters.push(filter.clone());
                     }
@@ -913,7 +926,9 @@ impl MessageRouter {
                 let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
                 for (filter, subs) in wildcard.iter_mut() {
                     let before = subs.len();
-                    subs.retain(|sub| !(sub.client_id == client_id && sub.flow_id == Some(flow_id)));
+                    subs.retain(|sub| {
+                        !(sub.client_id == client_id && sub.flow_id == Some(flow_id))
+                    });
                     if subs.len() < before {
                         removed_filters.push(filter.clone());
                     }
@@ -1010,13 +1025,16 @@ impl MessageRouter {
         if !publish.retain
             && !publish.dup
             && publish.qos == QoS::AtMostOnce
-            && publish.protocol_version == ProtocolVersion::V5.as_u8()
             && !publish.topic_name.starts_with('$')
             && self.max_outbound_rate.load(Ordering::Relaxed) == 0
             && self.echo_suppression_key.load().is_none()
         {
             let bitmask_map = self.exact_bitmasks.load();
-            let fast_routed = if let Some(exact_words) = bitmask_map.get(&publish.topic_name) {
+            let fast_routed = if let Some(exact_mask) = bitmask_map
+                .get(&publish.topic_name)
+                .filter(|mask| mask.protocol_version == publish.protocol_version)
+            {
+                let exact_words = exact_mask.words.as_slice();
                 let no_wildcards = {
                     let index = self.wildcard_index.load();
                     index.root.hash.is_empty()
@@ -1026,7 +1044,9 @@ impl MessageRouter {
                 let root_mask = (!no_wildcards).then(|| self.root_wildcard_bitmask.load());
                 let root_words = root_mask
                     .as_ref()
-                    .and_then(|mask| mask.as_deref().map(Vec::as_slice));
+                    .and_then(|mask| mask.as_deref())
+                    .filter(|mask| mask.protocol_version == publish.protocol_version)
+                    .map(|mask| mask.words.as_slice());
                 let can_fast_route = if no_wildcards || root_words.is_some() {
                     true
                 } else {
@@ -1039,13 +1059,18 @@ impl MessageRouter {
                     self.deliver_fast_qos0(publish, exact_words, root_words);
                 }
                 can_fast_route
-            } else if let Some(root_mask) = self.root_wildcard_bitmask.load().as_deref() {
+            } else if let Some(root_mask) = self
+                .root_wildcard_bitmask
+                .load()
+                .as_deref()
+                .filter(|mask| mask.protocol_version == publish.protocol_version)
+            {
                 if !self
                     .exact_subscriptions
                     .load()
                     .contains_key(&publish.topic_name)
                 {
-                    self.deliver_fast_qos0(publish, &[], Some(root_mask.as_slice()));
+                    self.deliver_fast_qos0(publish, &[], Some(root_mask.words.as_slice()));
                     true
                 } else {
                     false
@@ -1139,10 +1164,8 @@ impl MessageRouter {
     }
 
     async fn handle_retain_storage(&self, publish: &PublishPacket) {
-        let retained_in_memory_backend = matches!(
-            self.storage.as_deref(),
-            Some(DynamicStorage::Memory(_))
-        );
+        let retained_in_memory_backend =
+            matches!(self.storage.as_deref(), Some(DynamicStorage::Memory(_)));
         let (should_remove, retained_msg) = if publish.payload.is_empty() {
             if !retained_in_memory_backend {
                 self.retained_messages

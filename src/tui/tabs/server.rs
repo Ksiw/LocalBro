@@ -7,6 +7,7 @@ use crate::file_picker::FilePickerState;
 use crate::i18n::LangPack;
 
 use super::super::{BrokerBackend, EditTarget, TuiState};
+use super::helpers::toggle_str;
 
 #[derive(Clone, Copy)]
 pub(super) enum ServerItemKind {
@@ -143,21 +144,27 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
                 language: lang,
                 ..Default::default()
             };
-            state.dirty = true;
-            let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
-            state.status_line = state.lang.status_defaults.clone();
+            state.sync_edit(backend, state.lang.status_defaults.clone());
         }
         5 => {
             state.settings.bind_mode = match state.settings.bind_mode {
                 BrokerBindMode::LocalOnly => BrokerBindMode::LocalNetwork,
                 BrokerBindMode::LocalNetwork => BrokerBindMode::LocalOnly,
             };
-            state.dirty = true;
+            let mode = match state.settings.bind_mode {
+                BrokerBindMode::LocalOnly => &state.lang.bind_local_only,
+                BrokerBindMode::LocalNetwork => &state.lang.bind_local_network,
+            };
+            state.report_setting_edit(format!("{} = {mode}", state.lang.row_bind));
         }
         6 => state.editing = Some((EditTarget::MqttPort, state.settings.mqtt_port.to_string())),
         7 => {
             state.settings.websocket_enabled = !state.settings.websocket_enabled;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_ws_enabled,
+                toggle_str(&state.lang, state.settings.websocket_enabled)
+            ));
         }
         8 => {
             state.editing = Some((
@@ -167,7 +174,11 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
         }
         9 => {
             state.settings.websocket_tls_enabled = !state.settings.websocket_tls_enabled;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_wss_enabled,
+                toggle_str(&state.lang, state.settings.websocket_tls_enabled)
+            ));
         }
         10 => {
             state.editing = Some((
@@ -177,11 +188,20 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
         }
         11 => {
             state.settings.require_auth = !state.settings.require_auth;
-            state.dirty = true;
+            let auth = if state.settings.require_auth {
+                &state.lang.auth_required_val
+            } else {
+                &state.lang.auth_anonymous_val
+            };
+            state.report_setting_edit(format!("{} = {auth}", state.lang.row_require_auth));
         }
         12 => {
             state.settings.persist_retained = !state.settings.persist_retained;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_persist_retained,
+                toggle_str(&state.lang, state.settings.persist_retained)
+            ));
         }
         13 => {
             let init = state.settings.storage_dir.clone().unwrap_or_default();
@@ -195,7 +215,11 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
         }
         14 => {
             state.settings.tls.enabled = !state.settings.tls.enabled;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_tls_enabled,
+                toggle_str(&state.lang, state.settings.tls.enabled)
+            ));
         }
         15 => state.editing = Some((EditTarget::TlsPort, state.settings.tls.port.to_string())),
         16 => {
@@ -221,19 +245,35 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
         }
         19 => {
             state.settings.tls.verify_peer = !state.settings.tls.verify_peer;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_tls_verify_peer,
+                toggle_str(&state.lang, state.settings.tls.verify_peer)
+            ));
         }
         20 => {
             state.settings.tls.fail_if_no_peer_cert = !state.settings.tls.fail_if_no_peer_cert;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_tls_fail_no_peer,
+                toggle_str(&state.lang, state.settings.tls.fail_if_no_peer_cert)
+            ));
         }
         21 => {
             state.settings.bridge.enabled = !state.settings.bridge.enabled;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_bridge_enabled,
+                toggle_str(&state.lang, state.settings.bridge.enabled)
+            ));
         }
         22 => {
             state.settings.bridge.use_tls = !state.settings.bridge.use_tls;
-            state.dirty = true;
+            state.report_setting_edit(format!(
+                "{} = {}",
+                state.lang.row_bridge_tls,
+                toggle_str(&state.lang, state.settings.bridge.use_tls)
+            ));
         }
         23 => {
             state.file_picker = Some(FilePickerState::open(
@@ -254,7 +294,11 @@ pub(in crate::tui) fn activate_server_row(state: &mut TuiState, backend: &mut Br
                 BrokerBridgeProto::Mqtt311 => BrokerBridgeProto::Mqtt5,
                 BrokerBridgeProto::Mqtt5 => BrokerBridgeProto::Mqtt311,
             };
-            state.dirty = true;
+            let protocol = match state.settings.bridge.proto {
+                BrokerBridgeProto::Mqtt311 => "MQTT 3.1.1",
+                BrokerBridgeProto::Mqtt5 => "MQTT 5.0",
+            };
+            state.report_setting_edit(format!("{} = {protocol}", state.lang.row_bridge_proto));
         }
         27 => {
             state.editing = Some((
@@ -353,8 +397,40 @@ mod tests {
         apply_edit(&mut state, &backend, target, "-1".into());
         assert_eq!(state.settings.max_subscriptions_per_client, 512);
         assert!(!state.dirty);
+        assert!(state
+            .console_lines
+            .back()
+            .unwrap()
+            .ends_with(&state.lang.err_bad_subscription_limit));
         apply_edit(&mut state, &backend, target, "1024".into());
         assert_eq!(state.settings.max_subscriptions_per_client, 1024);
         assert!(state.dirty);
+        let expected = format!("{} = 1024", state.lang.row_max_subscriptions_per_client);
+        assert!(state.console_lines.back().unwrap().ends_with(&expected));
+        assert!(state.console_history.is_empty());
+    }
+
+    #[test]
+    fn failed_sync_does_not_confirm_edit() {
+        let mut state = TuiState::new(
+            StandaloneBrokerConfig::default(),
+            PathBuf::new(),
+            PathBuf::new(),
+            PathBuf::new(),
+            LangPack::ru(),
+        );
+        let backend = BrokerBackend {
+            socket_path: PathBuf::new(),
+            connected: true,
+            running: false,
+        };
+        apply_edit(&mut state, &backend, EditTarget::MqttPort, "1884".into());
+
+        assert_eq!(state.settings.mqtt_port, 1884);
+        assert!(state.dirty);
+        assert_eq!(state.console_lines.len(), 2);
+        let line = state.console_lines.back().unwrap();
+        assert!(line.contains(&state.lang.console_text.settings_pending));
+        assert!(!line.contains("1884"));
     }
 }

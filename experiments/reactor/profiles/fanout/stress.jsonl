@@ -1,0 +1,30 @@
+{"n": 1000, "suback": 1000, "rss_kib": 29876, "probe_ms": 10.18}
+{"n": 1000, "cycle": 0, "delayed_percent": 1, "probe_ms": 4.65, "rss_kib": 34640}
+{"n": 1000, "cycle": 0, "delayed_percent": 10, "probe_ms": 7.96, "rss_kib": 36740}
+{"n": 1000, "cycle": 0, "recovered": true, "seq": 682, "rss_kib": 40892, "probe_ms": 9.23}
+{"n": 1000, "cycle": 1, "delayed_percent": 1, "probe_ms": 2.05, "rss_kib": 42148}
+{"n": 1000, "cycle": 1, "delayed_percent": 10, "probe_ms": 7.03, "rss_kib": 42612}
+{"n": 1000, "cycle": 1, "recovered": true, "seq": 1364, "rss_kib": 48984, "probe_ms": 6.92}
+{"n": 1000, "cycle": 2, "delayed_percent": 1, "probe_ms": 2.76, "rss_kib": 49484}
+{"n": 1000, "cycle": 2, "delayed_percent": 10, "probe_ms": 5.8, "rss_kib": 50012}
+{"n": 1000, "cycle": 2, "recovered": true, "seq": 2046, "rss_kib": 55992, "probe_ms": 0.94}
+{"n": 5000, "suback": 5000, "rss_kib": 339416, "probe_ms": 9.91}
+{"n": 5000, "cycle": 0, "delayed_percent": 1, "probe_ms": 6.51, "rss_kib": 351468}
+{"n": 5000, "cycle": 0, "delayed_percent": 10, "probe_ms": 10.13, "rss_kib": 352464}
+{"n": 5000, "cycle": 0, "recovered": true, "seq": 682, "rss_kib": 353904, "probe_ms": 6.76}
+{"n": 5000, "cycle": 1, "delayed_percent": 1, "probe_ms": 8.29, "rss_kib": 355712}
+{"n": 5000, "cycle": 1, "delayed_percent": 10, "probe_ms": 2.5, "rss_kib": 356288}
+{"n": 5000, "cycle": 1, "recovered": true, "seq": 1364, "rss_kib": 356460, "probe_ms": 6.36}
+{"n": 5000, "cycle": 2, "delayed_percent": 1, "probe_ms": 6.2, "rss_kib": 361212}
+{"n": 5000, "cycle": 2, "delayed_percent": 10, "probe_ms": 8.14, "rss_kib": 362032}
+{"n": 5000, "cycle": 2, "recovered": true, "seq": 2046, "rss_kib": 362224, "probe_ms": 7.19}
+{"n": 10000, "suback": 10000, "rss_kib": 749536, "probe_ms": 9.91}
+{"n": 10000, "cycle": 0, "delayed_percent": 1, "probe_ms": 5.08, "rss_kib": 769740}
+{"n": 10000, "cycle": 0, "delayed_percent": 10, "probe_ms": 8.06, "rss_kib": 770100}
+{"n": 10000, "cycle": 0, "recovered": true, "seq": 682, "rss_kib": 773660, "probe_ms": 7.44}
+{"n": 10000, "cycle": 1, "delayed_percent": 1, "probe_ms": 4.46, "rss_kib": 775824}
+{"n": 10000, "cycle": 1, "delayed_percent": 10, "probe_ms": 1.74, "rss_kib": 775824}
+{"n": 10000, "cycle": 1, "recovered": true, "seq": 1364, "rss_kib": 776844, "probe_ms": 1.23}
+{"n": 10000, "cycle": 2, "delayed_percent": 1, "probe_ms": 6.08, "rss_kib": 790172}
+{"n": 10000, "cycle": 2, "delayed_percent": 10, "probe_ms": 6.72, "rss_kib": 790172}
+{"n": 10000, "cycle": 2, "recovered": true, "seq": 2046, "rss_kib": 790252, "probe_ms": 1.05}

@@ -271,6 +271,17 @@ impl PacketReader for OwnedReadHalf {
 /// # Errors
 /// Returns an error if packet encoding fails.
 pub fn encode_packet_to_buffer(packet: &Packet, buf: &mut BytesMut) -> Result<()> {
+    macro_rules! encode_ack {
+        ($ack:expr, $kind:expr, $flags:expr) => {{
+            if $ack.reason_code == crate::types::ReasonCode::Success && $ack.properties.is_empty() {
+                buf.put_u8((u8::from($kind) << 4) | $flags);
+                buf.put_u8(2);
+                buf.put_u16($ack.packet_id);
+            } else {
+                encode_packet(buf, $kind, $flags, |body| $ack.encode_body(body))?;
+            }
+        }};
+    }
     match packet {
         Packet::Connect(p) => {
             encode_packet(buf, PacketType::Connect, 0, |buf| p.encode_body(buf))?;
@@ -288,16 +299,16 @@ pub fn encode_packet_to_buffer(packet: &Packet, buf: &mut BytesMut) -> Result<()
             p.encode_body_direct(buf)?;
         }
         Packet::PubAck(p) => {
-            encode_packet(buf, PacketType::PubAck, 0, |buf| p.encode_body(buf))?;
+            encode_ack!(p, PacketType::PubAck, 0);
         }
         Packet::PubRec(p) => {
-            encode_packet(buf, PacketType::PubRec, 0, |buf| p.encode_body(buf))?;
+            encode_ack!(p, PacketType::PubRec, 0);
         }
         Packet::PubRel(p) => {
-            encode_packet(buf, PacketType::PubRel, 0x02, |buf| p.encode_body(buf))?;
+            encode_ack!(p, PacketType::PubRel, 0x02);
         }
         Packet::PubComp(p) => {
-            encode_packet(buf, PacketType::PubComp, 0, |buf| p.encode_body(buf))?;
+            encode_ack!(p, PacketType::PubComp, 0);
         }
         Packet::Subscribe(p) => {
             encode_packet(buf, PacketType::Subscribe, 0x02, |buf| p.encode_body(buf))?;
@@ -493,6 +504,50 @@ impl PacketWriter for TlsWriteHalf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compact_ack_encoding_matches_wire_format_and_preserves_properties() {
+        use super::*;
+        use crate::types::ReasonCode;
+
+        let packets = [
+            (
+                Packet::PubAck(crate::packet::puback::PubAckPacket::new(0x1234)),
+                0x40,
+            ),
+            (
+                Packet::PubRec(crate::packet::pubrec::PubRecPacket::new(0x1234)),
+                0x50,
+            ),
+            (
+                Packet::PubRel(crate::packet::pubrel::PubRelPacket::new(0x1234)),
+                0x62,
+            ),
+            (
+                Packet::PubComp(crate::packet::pubcomp::PubCompPacket::new(0x1234)),
+                0x70,
+            ),
+        ];
+        for (packet, header) in packets {
+            let mut buf = BytesMut::from(&b"prefix"[..]);
+            encode_packet_to_buffer(&packet, &mut buf).unwrap();
+            assert_eq!(
+                &buf[..],
+                &[b'p', b'r', b'e', b'f', b'i', b'x', header, 2, 0x12, 0x34]
+            );
+        }
+
+        let ack =
+            crate::packet::puback::PubAckPacket::new_with_reason(7, ReasonCode::NotAuthorized)
+                .with_reason_string("denied".to_string());
+        let mut actual = BytesMut::new();
+        encode_packet_to_buffer(&Packet::PubAck(ack.clone()), &mut actual).unwrap();
+        let mut expected = BytesMut::new();
+        encode_packet(&mut expected, PacketType::PubAck, 0, |body| {
+            ack.encode_body(body)
+        })
+        .unwrap();
+        assert_eq!(actual, expected);
+    }
     use super::*;
     use crate::packet::connack::ConnAckPacket;
     use crate::packet::publish::PublishPacket;

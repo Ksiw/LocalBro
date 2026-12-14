@@ -37,6 +37,8 @@ pub mod hot_reload;
 #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
 pub mod quic_acceptor;
 pub mod resource_monitor;
+#[cfg(all(feature = "reactor", not(target_arch = "wasm32")))]
+pub mod reactor;
 pub mod router;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;

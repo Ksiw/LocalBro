@@ -1,0 +1,10 @@
+{"n": 10000, "stage": "connected", "cycle": 0, "rss_kib": 30024, "VmSize": 558816, "VmHWM": 30024, "RssAnon": 27476}
+{"n": 10000, "stage": "delivered", "cycle": 0, "rss_kib": 35632, "VmSize": 558816, "VmHWM": 39148, "RssAnon": 33076}
+{"n": 10000, "stage": "connected", "cycle": 1, "rss_kib": 37328, "VmSize": 558816, "VmHWM": 39148, "RssAnon": 34772}
+{"n": 10000, "stage": "delivered", "cycle": 1, "rss_kib": 35744, "VmSize": 558816, "VmHWM": 40368, "RssAnon": 33188}
+{"n": 10000, "stage": "connected", "cycle": 2, "rss_kib": 36420, "VmSize": 558816, "VmHWM": 40368, "RssAnon": 33864}
+{"n": 10000, "stage": "delivered", "cycle": 2, "rss_kib": 36744, "VmSize": 558816, "VmHWM": 43696, "RssAnon": 34188}
+{"n": 10000, "stage": "connected", "cycle": 3, "rss_kib": 36756, "VmSize": 558816, "VmHWM": 43696, "RssAnon": 34200}
+{"n": 10000, "stage": "delivered", "cycle": 3, "rss_kib": 36756, "VmSize": 558816, "VmHWM": 43696, "RssAnon": 34200}
+{"n": 10000, "stage": "closed", "cycle": 3, "rss_kib": 36776, "VmSize": 558816, "VmHWM": 43696, "RssAnon": 34220}
+{"n": 10000, "base_fds": 20, "final_fds": 20}

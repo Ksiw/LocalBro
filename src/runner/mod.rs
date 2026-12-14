@@ -1,3 +1,6 @@
+mod engine;
+pub(crate) use engine::use_mio;
+use engine::Engine;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
@@ -20,7 +23,8 @@ async fn open_broker(
     config: BrokerConfig,
     text: &ConsoleText,
     mut warn: impl FnMut(String) + Send,
-) -> Result<MqttBroker, String> {
+) -> Result<Engine, String> {
+    if use_mio()? {return mqtt5::broker::reactor::MioBroker::bind(config).map(Engine::Mio);}
     let mut fatal = Vec::new();
     let result = MqttBroker::with_config_reporting_bind_failures(
         config,
@@ -36,7 +40,7 @@ async fn open_broker(
         },
     )
     .await;
-    result.map_err(|error| {
+    result.map(|b|Engine::Tokio(Box::new(b))).map_err(|error| {
         let reason = text.mqtt_error(&error);
         if fatal.is_empty() {
             message(&text.broker_start_failed, reason)

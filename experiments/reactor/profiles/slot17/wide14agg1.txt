@@ -1,0 +1,67 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 5K of event 'cpu-clock:u'
+# Event count (approx.): 11076152216
+#
+# Overhead  Symbol                                                                                                                               IPC   [IPC Coverage]
+# ........  ...................................................................................................................................  ....................
+#
+    15.52%  [.] mqtt5::broker::reactor::handle_packet                                                                                            -      -
+    10.24%  [.] mqtt5::broker::reactor::dispatch                                                                                                 -      -
+     9.08%  [.] mqtt5::broker::reactor::Batches::push_single_qos1                                                                                -      -
+     8.40%  [.] mqtt5::broker::reactor::worker                                                                                                   -      -
+     6.71%  [.] mqtt5::broker::reactor::Client::queue_publish                                                                                    -      -
+     6.17%  [.] mqtt5::broker::reactor::Batches::push                                                                                            -      -
+     5.75%  [.] mqtt5::broker::client_handler::packet_ids::PacketIds::insert                                                                     -      -
+     5.14%  [.] mqtt5::broker::client_handler::packet_ids::PacketIds::remove                                                                     -      -
+     3.35%  [.] mqtt5::broker::reactor::routes::RouteCache::find                                                                                 -      -
+     2.95%  [.] mqtt5::broker::reactor::Client::encode_delivery                                                                                  -      -
+     2.23%  [.] mqtt5::broker::reactor::aliases::Aliases::outgoing                                                                               -      -
+     1.97%  [.] mqtt5::broker::reactor::Client::queue                                                                                            -      -
+     1.88%  [.] mqtt5::broker::reactor::masks::Workers::mark                                                                                     -      -
+     1.72%  [.] <mqtt5::broker::reactor::Payload as core::convert::From<&[u8]>>::from                                                            -      -
+     1.54%  [.] memcmp                                                                                                                           -      -
+     1.39%  [.] core::ptr::drop_in_place<mqtt5::broker::reactor::Delivery>                                                                       -      -
+     1.27%  [.] mqtt5::broker::reactor::Client::drain_pending                                                                                    -      -
+     1.18%  [.] mqtt5::broker::reactor::Client::flush_ready_acks                                                                                 -      -
+     1.09%  [.] 0x000000000008ef6c                                                                                                               -      -
+     1.01%  [.] mqtt5::broker::client_handler::packet_ids::PacketIds::contains                                                                   -      -
+     0.65%  [.] memcpy@plt                                                                                                                       -      -
+     0.65%  [.] 0x00000000000a3080                                                                                                               -      -
+     0.60%  [.] 0x00000000000a30d0                                                                                                               -      -
+     0.52%  [.] core::hash::BuildHasher::hash_one                                                                                                -      -
+     0.51%  [.] mqtt5::broker::reactor::ack::reason                                                                                              -      -
+     0.49%  [.] 0x00000000000a30b8                                                                                                               -      -
+     0.42%  [.] _ZN71_$LT$core..hash..sip..Hasher$LT$S$GT$$u20$as$u20$core..hash..Hasher$GT$5write17h5e9f8fc5eb3f040aE.llvm.2910121218041225265  -      -
+     0.42%  [.] 0x00000000000a30d8                                                                                                               -      -
+     0.38%  [.] malloc                                                                                                                           -      -
+     0.36%  [.] 0x00000000000a30dc                                                                                                               -      -
+     0.34%  [.] cfree                                                                                                                            -      -
+     0.25%  [.] __kernel_clock_gettime                                                                                                           -      -
+     0.25%  [.] mqtt5::broker::reactor::drive_client                                                                                             -      -
+     0.25%  [.] 0x00000000000a30d4                                                                                                               -      -
+     0.25%  [.] 0x00000000000a3184                                                                                                               -      -
+     0.24%  [.] 0x00000000000a3094                                                                                                               -      -
+     0.22%  [.] 0x00000000000a3098                                                                                                               -      -
+     0.22%  [.] 0x00000000000a30e0                                                                                                               -      -
+     0.22%  [.] 0x00000000000a3188                                                                                                               -      -
+     0.20%  [.] mqtt5::broker::reactor::Client::flush                                                                                            -      -
+     0.20%  [.] 0x00000000000a30a0                                                                                                               -      -
+     0.18%  [.] 0x00000000000a3084                                                                                                               -      -
+     0.16%  [.] bcmp@plt                                                                                                                         -      -
+     0.16%  [.] 0x00000000000a3090                                                                                                               -      -
+     0.16%  [.] 0x00000000000a318c                                                                                                               -      -
+     0.13%  [.] alloc::vec::Vec<T,A>::remove                                                                                                     -      -
+     0.13%  [.] clock_gettime                                                                                                                    -      -
+     0.13%  [.] mqtt5::broker::reactor::run_experiment                                                                                           -      -
+     0.13%  [.] 0x00000000000a3088                                                                                                               -      -
+     0.11%  [.] mqtt5::broker::reactor::pressure::Metrics::observe                                                                               -      -
+     0.11%  [.] 0x0000000000082618                                                                                                               -      -
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

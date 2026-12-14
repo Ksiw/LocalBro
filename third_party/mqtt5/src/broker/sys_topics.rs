@@ -90,8 +90,13 @@ impl BrokerStats {
 
     /// Record publish message sent
     pub fn publish_sent(&self, bytes: usize) {
-        self.publish_sent.fetch_add(1, Ordering::Relaxed);
-        self.message_sent(bytes);
+        self.publish_batch_sent(1, bytes);
+    }
+
+    pub(crate) fn publish_batch_sent(&self, count: u64, bytes: usize) {
+        self.publish_sent.fetch_add(count, Ordering::Relaxed);
+        self.messages_sent.fetch_add(count, Ordering::Relaxed);
+        self.bytes_sent.fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
     /// Record message received

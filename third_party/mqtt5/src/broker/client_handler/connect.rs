@@ -9,7 +9,6 @@ use crate::protocol::v5::reason_codes::ReasonCode;
 use crate::time::Duration;
 use crate::transport::PacketIo;
 use crate::types::ProtocolVersion;
-use crate::QoS;
 use std::sync::Arc;
 use tracing::{debug, info, trace, warn};
 
@@ -573,10 +572,8 @@ impl ClientHandler {
             );
 
             for msg in queued_messages {
-                let mut publish = msg.to_publish_packet();
-                if publish.qos != QoS::AtMostOnce && publish.packet_id.is_none() {
-                    publish.packet_id = Some(self.next_packet_id());
-                }
+                // The send path allocates an ID after checking receive maximum.
+                let publish = msg.to_publish_packet();
                 let routable = RoutableMessage {
                     publish,
                     target_flow: None,

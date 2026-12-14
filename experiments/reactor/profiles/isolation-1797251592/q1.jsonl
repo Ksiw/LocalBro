@@ -1,0 +1,74 @@
+{"initial_ms": 4.37}
+{"qos": 1, "stalled": 10, "fast": 990}
+{"elapsed": 0.11, "rss_kib": 6656, "probe_ms": 9.42}
+{"elapsed": 5.14, "rss_kib": 9060, "probe_ms": 29.39}
+{"elapsed": 10.17, "rss_kib": 9284, "probe_ms": 32.64}
+{"elapsed": 15.18, "rss_kib": 9592, "probe_ms": 8.74}
+{"elapsed": 20.21, "rss_kib": 26148, "probe_ms": 24.11}
+{"elapsed": 25.31, "rss_kib": 43388, "probe_ms": 91.93}
+{"offset": 0, "window": {"pub_msgs": 133760, "pub_acks": 133760, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 30.27, "rss_kib": 10572, "probe_ms": 9.48}
+{"elapsed": 35.32, "rss_kib": 10636, "probe_ms": 45.96}
+{"elapsed": 40.33, "rss_kib": 10700, "probe_ms": 6.7}
+{"elapsed": 45.36, "rss_kib": 10824, "probe_ms": 31.93}
+{"elapsed": 50.37, "rss_kib": 31416, "probe_ms": 6.04}
+{"elapsed": 55.4, "rss_kib": 55696, "probe_ms": 28.54}
+{"offset": 30, "window": {"pub_msgs": 133632, "pub_acks": 133632, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 60.46, "rss_kib": 40916, "probe_ms": 9.44}
+{"elapsed": 65.47, "rss_kib": 40916, "probe_ms": 8.16}
+{"elapsed": 70.47, "rss_kib": 40916, "probe_ms": 3.48}
+{"elapsed": 75.5, "rss_kib": 42412, "probe_ms": 28.21}
+{"elapsed": 80.51, "rss_kib": 50424, "probe_ms": 3.92}
+{"elapsed": 85.53, "rss_kib": 60616, "probe_ms": 22.97}
+{"offset": 60, "window": {"pub_msgs": 133504, "pub_acks": 133504, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 90.65, "rss_kib": 40956, "probe_ms": 9.52}
+{"elapsed": 95.67, "rss_kib": 40956, "probe_ms": 19.29}
+{"elapsed": 100.68, "rss_kib": 40956, "probe_ms": 13.32}
+{"elapsed": 105.7, "rss_kib": 40956, "probe_ms": 14.37}
+{"elapsed": 110.71, "rss_kib": 48912, "probe_ms": 7.61}
+{"elapsed": 115.76, "rss_kib": 62444, "probe_ms": 43.16}
+{"offset": 90, "window": {"pub_msgs": 130368, "pub_acks": 130368, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 120.84, "rss_kib": 45392, "probe_ms": 9.51}
+{"elapsed": 125.87, "rss_kib": 45392, "probe_ms": 23.35}
+{"elapsed": 130.88, "rss_kib": 45392, "probe_ms": 3.95}
+{"elapsed": 135.9, "rss_kib": 45392, "probe_ms": 19.08}
+{"elapsed": 140.97, "rss_kib": 52656, "probe_ms": 67.5}
+{"elapsed": 145.99, "rss_kib": 65004, "probe_ms": 18.17}
+{"offset": 120, "window": {"pub_msgs": 130432, "pub_acks": 130432, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 151.04, "rss_kib": 45496, "probe_ms": 9.38}
+{"elapsed": 156.06, "rss_kib": 45500, "probe_ms": 14.87}
+{"elapsed": 161.08, "rss_kib": 45500, "probe_ms": 14.03}
+{"elapsed": 166.08, "rss_kib": 45500, "probe_ms": 7.54}
+{"elapsed": 171.1, "rss_kib": 49552, "probe_ms": 11.65}
+{"elapsed": 176.11, "rss_kib": 64688, "probe_ms": 14.92}
+{"offset": 150, "window": {"pub_msgs": 128640, "pub_acks": 128640, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 181.23, "rss_kib": 45564, "probe_ms": 9.26}
+{"elapsed": 186.26, "rss_kib": 45564, "probe_ms": 29.62}
+{"elapsed": 191.28, "rss_kib": 45564, "probe_ms": 13.96}
+{"elapsed": 196.29, "rss_kib": 45564, "probe_ms": 7.98}
+{"elapsed": 201.31, "rss_kib": 49172, "probe_ms": 21.85}
+{"elapsed": 206.32, "rss_kib": 59640, "probe_ms": 8.03}
+{"offset": 180, "window": {"pub_msgs": 124288, "pub_acks": 124288, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 211.42, "rss_kib": 53424, "probe_ms": 9.43}
+{"elapsed": 216.53, "rss_kib": 53424, "probe_ms": 115.22}
+{"elapsed": 221.55, "rss_kib": 53424, "probe_ms": 15.7}
+{"elapsed": 226.59, "rss_kib": 53424, "probe_ms": 32.47}
+{"elapsed": 231.6, "rss_kib": 59040, "probe_ms": 9.39}
+{"elapsed": 236.61, "rss_kib": 75092, "probe_ms": 4.93}
+{"offset": 210, "window": {"pub_msgs": 124736, "pub_acks": 124736, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 241.61, "rss_kib": 57368, "probe_ms": 9.46}
+{"elapsed": 246.62, "rss_kib": 57368, "probe_ms": 15.95}
+{"elapsed": 251.64, "rss_kib": 57368, "probe_ms": 16.92}
+{"elapsed": 256.68, "rss_kib": 57368, "probe_ms": 34.07}
+{"elapsed": 261.71, "rss_kib": 62392, "probe_ms": 36.95}
+{"elapsed": 266.77, "rss_kib": 77192, "probe_ms": 55.71}
+{"offset": 240, "window": {"pub_msgs": 123840, "pub_acks": 123840, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"elapsed": 271.83, "rss_kib": 57352, "probe_ms": 8.81}
+{"elapsed": 276.85, "rss_kib": 57352, "probe_ms": 21.48}
+{"elapsed": 281.87, "rss_kib": 57352, "probe_ms": 10.45}
+{"elapsed": 286.9, "rss_kib": 57360, "probe_ms": 32.81}
+{"elapsed": 291.93, "rss_kib": 61808, "probe_ms": 21.61}
+{"elapsed": 296.95, "rss_kib": 73476, "probe_ms": 22.03}
+{"offset": 270, "window": {"pub_msgs": 123712, "pub_acks": 123712, "replayed": 0, "disconnects": 0, "pending": 0}}
+{"publisher": {"pub_msgs": 1286912, "pub_acks": 1286912}, "subscriber": {"mode": "sub", "elapsed_s": 318.009, "conn_ok": 990, "conn_err": 0, "pub_msgs": 0, "pub_acks": 0, "recv_msgs": 1274042880, "pub_rate": 0.0, "recv_rate": 4006310.9, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}, "gap": 0}
+{"recovered_ms": 7.34, "rss_kib": 36140}

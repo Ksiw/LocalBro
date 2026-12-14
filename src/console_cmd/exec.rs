@@ -75,9 +75,10 @@ pub(crate) fn execute_console_command(
     }
     if let Some((code, pack)) = outcome.new_lang {
         state.set_language(backend, code, pack);
-    }
-    for line in outcome.lines {
-        state.push_console(line);
+    } else {
+        for line in outcome.lines {
+            state.push_console(line);
+        }
     }
     if let Some(action) = outcome.action {
         match action {

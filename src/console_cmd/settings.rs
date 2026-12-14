@@ -162,8 +162,13 @@ pub(super) fn cmd_set(
     if let Some(msg) = err {
         ConsoleOutcome::err(message(&lang.console_text.expected, msg))
     } else {
+        let display_value = if key == "bridge_pass" {
+            "********"
+        } else {
+            &val
+        };
         let mut out = ConsoleOutcome::info(vec![format!(
-            "OK: {key} = {val} ({})",
+            "OK: {key} = {display_value} ({})",
             lang.console_text.apply_setting
         )]);
         out.dirty = true;

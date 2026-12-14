@@ -54,7 +54,14 @@ wasm-opt = ["-O4"]
 [package.metadata.wasm-pack.profile.dev]
 wasm-opt = ["-O0"]
 
+[dependencies.mio]
+version = "1.2.1"
+features = ["os-poll", "net"]
+optional = true
+
 [features]
+reactor = ["dep:mio"]
+security-preparation = ["reactor"]
 codec-all = [
     "codec-gzip",
     "codec-deflate",

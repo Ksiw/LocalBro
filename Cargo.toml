@@ -1,6 +1,6 @@
 [package]
 name = "localbro"
-version = "0.7.18"
+version = "0.7.19"
 edition = "2021"
 rust-version = "1.88"
 publish = false
@@ -12,7 +12,7 @@ name = "localbro"
 path = "src/main.rs"
 
 [dependencies]
-mqtt5 = { path = "third_party/mqtt5", default-features = false, features = ["transport-websocket"] }
+mqtt5 = { path = "third_party/mqtt5", default-features = false, features = ["transport-websocket", "reactor"] }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

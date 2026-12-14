@@ -417,3 +417,30 @@ async fn memory_storage_preloaded_retained_is_visible_without_router_copy() {
     assert!(router.retained_messages.read().await.is_empty());
     assert_eq!(router.get_retained_messages("state/#").await.len(), 1);
 }
+
+#[tokio::test]
+async fn fast_qos0_handles_mqtt311_and_falls_back_for_mixed_versions() {
+    let router = MessageRouter::new();
+    let (tx311, rx311) = flume::bounded(4);
+    let (tx5, rx5) = flume::bounded(4);
+    let (disconnect311, _) = tokio::sync::oneshot::channel();
+    let (disconnect5, _) = tokio::sync::oneshot::channel();
+    router.register_client("v311".into(), tx311, disconnect311).await;
+    router.register_client("v5".into(), tx5, disconnect5).await;
+
+    router.subscribe("v311".into(), "sensor".into(), QoS::AtMostOnce,
+        None, false, false, 0, ProtocolVersion::V311, false, None).await.unwrap();
+    assert_eq!(router.exact_bitmasks.load().get("sensor").unwrap().protocol_version, 4);
+
+    let mut publish = PublishPacket::new("sensor", &b"x"[..], QoS::AtMostOnce);
+    publish.protocol_version = 4;
+    router.route_message(&publish, None).await;
+    assert_eq!(rx311.try_recv().unwrap().publish.protocol_version, 4);
+
+    router.subscribe("v5".into(), "sensor".into(), QoS::AtMostOnce,
+        None, false, false, 0, ProtocolVersion::V5, false, None).await.unwrap();
+    assert!(router.exact_bitmasks.load().get("sensor").is_none());
+    router.route_message(&publish, None).await;
+    assert_eq!(rx311.try_recv().unwrap().publish.protocol_version, 4);
+    assert_eq!(rx5.try_recv().unwrap().publish.protocol_version, 5);
+}

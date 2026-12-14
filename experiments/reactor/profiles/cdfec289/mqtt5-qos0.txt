@@ -1,0 +1,52 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 11K of event 'cpu-clock:u'
+# Event count (approx.): 22927855528
+#
+# Overhead  Symbol                                                                                                                               IPC   [IPC Coverage]
+# ........  ...................................................................................................................................  ....................
+#
+    17.01%  [.] mqtt5::broker::reactor::handle_packet                                                                                            -      -
+    12.68%  [.] mqtt5::broker::reactor::dispatch                                                                                                 -      -
+     8.22%  [.] mqtt5::broker::reactor::Client::queue_publish                                                                                    -      -
+     8.01%  [.] mqtt5::broker::reactor::schedule_delivery                                                                                        -      -
+     6.90%  [.] mqtt5::broker::reactor::Batches::push                                                                                            -      -
+     5.96%  [.] mqtt5::broker::reactor::routes::Routes::visit_inner                                                                              -      -
+     4.50%  [.] mqtt5::broker::reactor::worker                                                                                                   -      -
+     4.03%  [.] core::str::pattern::Pattern::is_contained_in                                                                                     -      -
+     3.17%  [.] mqtt5::broker::reactor::str_at                                                                                                   -      -
+     3.02%  [.] mqtt5::broker::reactor::Client::encode_delivery                                                                                  -      -
+     2.99%  [.] mqtt5::broker::reactor::handle_packet::_$u7b$$u7b$closure$u7d$$u7d$::h77b160b64557c83f                                           -      -
+     2.93%  [.] core::str::converts::from_utf8                                                                                                   -      -
+     2.61%  [.] mqtt5::broker::reactor::aliases::Aliases::outgoing                                                                               -      -
+     2.53%  [.] mqtt5::broker::reactor::aliases::Aliases::resolve                                                                                -      -
+     2.42%  [.] <mqtt5::broker::reactor::Payload as core::convert::From<&[u8]>>::from                                                            -      -
+     2.16%  [.] memcmp                                                                                                                           -      -
+     2.08%  [.] mqtt5::broker::reactor::Client::prepare_output                                                                                   -      -
+     1.27%  [.] core::ptr::drop_in_place<mqtt5::broker::reactor::Delivery>                                                                       -      -
+     0.94%  [.] core::ptr::drop_in_place<core::option::Option<mqtt5::broker::reactor::routes::LastRoute>>                                        -      -
+     0.90%  [.] 0x00000000000a3080                                                                                                               -      -
+     0.87%  [.] memcpy@plt                                                                                                                       -      -
+     0.52%  [.] 0x00000000000a30b8                                                                                                               -      -
+     0.50%  [.] 0x00000000000a30d0                                                                                                               -      -
+     0.45%  [.] 0x00000000000a318c                                                                                                               -      -
+     0.35%  [.] 0x00000000000a3084                                                                                                               -      -
+     0.33%  [.] 0x00000000000a30dc                                                                                                               -      -
+     0.31%  [.] 0x00000000000a30d8                                                                                                               -      -
+     0.22%  [.] 0x00000000000a3094                                                                                                               -      -
+     0.22%  [.] 0x00000000000a30d4                                                                                                               -      -
+     0.21%  [.] 0x00000000000a30e0                                                                                                               -      -
+     0.19%  [.] 0x00000000000a3194                                                                                                               -      -
+     0.17%  [.] 0x00000000000a30a0                                                                                                               -      -
+     0.12%  [.] 0x00000000000a3098                                                                                                               -      -
+     0.12%  [.] 0x00000000000a3184                                                                                                               -      -
+     0.10%  [.] bcmp@plt                                                                                                                         -      -
+     0.10%  [.] 0x00000000000a3090                                                                                                               -      -
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

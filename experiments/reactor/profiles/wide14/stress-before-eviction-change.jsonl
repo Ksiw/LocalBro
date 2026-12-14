@@ -1,0 +1,12 @@
+{"n": 129, "suback": 129, "rss_kib": 3848, "probe_ms": 9.98}
+{"n": 129, "cycle": 0, "delayed_percent": 1, "probe_ms": 4.9, "rss_kib": 4852}
+{"n": 129, "cycle": 0, "delayed_percent": 10, "probe_ms": 6.61, "rss_kib": 4992}
+{"n": 129, "cycle": 0, "recovered": true, "seq": 682, "rss_kib": 5028, "probe_ms": 4.65}
+{"n": 1024, "suback": 1024, "rss_kib": 6456, "probe_ms": 9.62}
+{"n": 1024, "cycle": 0, "delayed_percent": 1, "probe_ms": 2.34, "rss_kib": 7904}
+{"n": 1024, "cycle": 0, "delayed_percent": 10, "probe_ms": 6.27, "rss_kib": 8028}
+{"n": 1024, "cycle": 0, "recovered": true, "seq": 682, "rss_kib": 8412, "probe_ms": 7.24}
+{"n": 10000, "suback": 10000, "rss_kib": 23876, "probe_ms": 9.94}
+{"n": 10000, "cycle": 0, "delayed_percent": 1, "probe_ms": 6.96, "rss_kib": 39144}
+{"n": 10000, "cycle": 0, "delayed_percent": 10, "probe_ms": 1.68, "rss_kib": 40084}
+{"n": 10000, "cycle": 0, "recovered": true, "seq": 682, "rss_kib": 45332, "probe_ms": 6.61}

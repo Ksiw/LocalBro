@@ -1,0 +1,99 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 6K of event 'cpu-clock:u'
+# Event count (approx.): 13266532960
+#
+# Overhead  Command     Shared Object          Symbol                                                                                                                                                           
+# ........  ..........  .....................  .................................................................................................................................................................
+#
+     1.93%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.87%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.83%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.66%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.66%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.65%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.60%  mqtt-mio-3  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.47%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::handle_packet
+     1.16%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     1.03%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::worker
+     0.98%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::worker
+     0.97%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.95%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.92%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.92%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::worker
+     0.92%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::worker
+     0.91%  mqtt-mio-3  lay20                  [.] mqtt5::broker::reactor::worker
+     0.89%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.86%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.82%  mqtt-mio-3  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.82%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::worker
+     0.82%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.79%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.77%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.74%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::worker
+     0.71%  mqtt-mio-3  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.69%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::worker
+     0.68%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.66%  mqtt-mio-5  lay20                  [.] __aarch64_ldadd8_rel
+     0.66%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.62%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::finish_batch
+     0.59%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.57%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::qos2::IdWindow<V>::get
+     0.56%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.54%  mqtt-mio-1  lay20                  [.] __aarch64_ldadd8_rel
+     0.54%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.51%  mqtt-mio-2  lay20                  [.] __aarch64_ldadd8_rel
+     0.51%  mqtt-mio-6  lay20                  [.] __aarch64_ldadd8_rel
+     0.51%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.51%  mqtt-mio-7  lay20                  [.] __aarch64_ldadd8_rel
+     0.50%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::outgoing::Outgoing::acknowledge
+     0.50%  mqtt-mio-4  lay20                  [.] __aarch64_ldadd8_rel
+     0.50%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::poll_qos2
+     0.48%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.47%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::Client::queue_publish
+     0.47%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::submit_qos2_batch
+     0.45%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::submit_qos2_batch
+     0.45%  mqtt-mio-3  lay20                  [.] __aarch64_ldadd8_rel
+     0.45%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::submit_qos2_batch
+     0.44%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::insert
+     0.44%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::submit_qos2_batch
+     0.44%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::outgoing::Outgoing::acknowledge
+     0.44%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::insert
+     0.44%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::insert
+     0.42%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::Client::queue_publish
+     0.42%  mqtt-mio-2  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.42%  mqtt-mio-3  lay20                  [.] __aarch64_ldadd8_relax
+     0.42%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::poll_qos2
+     0.39%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::Batches::push
+     0.39%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::Client::queue_publish
+     0.39%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::submit_qos2_batch
+     0.39%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::Client::encode_delivery
+     0.39%  mqtt-mio-3  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.39%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::Batches::push
+     0.39%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.39%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::Batches::push
+     0.39%  mqtt-mio-6  libc.so.6              [.] cfree
+     0.39%  mqtt-mio-7  libc.so.6              [.] malloc
+     0.38%  mqtt-mio-1  lay20                  [.] mqtt5::broker::reactor::poll_qos2
+     0.38%  mqtt-mio-3  lay20                  [.] mqtt5::broker::reactor::Client::queue_publish
+     0.38%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::insert
+     0.38%  mqtt-mio-7  lay20                  [.] _ZN5mqtt56broker7reactor6Client14prepare_output17hc2c23044ffed99f0E.llvm.1606786566970635047
+     0.38%  mqtt-mio-7  lay20                  [.] mqtt5::broker::reactor::Client::encode_delivery
+     0.36%  mqtt-mio-0  lay20                  [.] _ZN5mqtt56broker7reactor6Client14prepare_output17hc2c23044ffed99f0E.llvm.1606786566970635047
+     0.36%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::dispatch
+     0.36%  mqtt-mio-0  lay20                  [.] mqtt5::broker::reactor::qos2::Incoming<T>::insert
+     0.36%  mqtt-mio-1  libc.so.6              [.] cfree
+     0.36%  mqtt-mio-3  lay20                  [.] __aarch64_ldadd8_acq_rel
+     0.36%  mqtt-mio-4  lay20                  [.] mqtt5::broker::reactor::poll_qos2
+     0.36%  mqtt-mio-5  lay20                  [.] mqtt5::broker::reactor::submit_qos2_batch
+     0.36%  mqtt-mio-6  lay20                  [.] __aarch64_ldadd8_acq_rel
+     0.36%  mqtt-mio-6  lay20                  [.] mqtt5::broker::reactor::outgoing::Outgoing::acknowledge
+     0.36%  mqtt-mio-7  libc.so.6              [.] cfree
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

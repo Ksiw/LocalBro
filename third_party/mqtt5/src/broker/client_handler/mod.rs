@@ -1,6 +1,7 @@
 mod auth;
 mod connect;
 mod lifecycle;
+pub(crate) mod packet_ids;
 mod publish;
 mod subscribe;
 #[cfg(test)]
@@ -89,12 +90,14 @@ pub struct ClientHandler {
     pub(super) client_receive_maximum: u16,
     pub(super) server_receive_maximum: u16,
     pub(super) client_max_packet_size: Option<u32>,
-    pub(super) outbound_inflight: HashMap<u16, PublishPacket>,
+    // QoS 1 only needs its identifier. QoS 2 also needs the original PUBLISH
+    // for the persistent handshake after PUBREC.
+    outbound_ids: packet_ids::PacketIds,
+    outbound_qos2: HashMap<u16, PublishPacket>,
     pub(super) protocol_version: u8,
     pub(super) write_buffer: BytesMut,
     pub(super) read_buffer: BytesMut,
     pub(super) batch_buffer: BytesMut,
-    pub(super) batch_payload_sizes: Vec<usize>,
     pub(super) outbound_batch: Vec<RoutableMessage>,
     pub(super) ack_batch_buffer: BytesMut,
     pub(super) defer_ack_flush: bool,
@@ -186,12 +189,12 @@ impl ClientHandler {
             client_receive_maximum: 65535,
             server_receive_maximum,
             client_max_packet_size: None,
-            outbound_inflight: HashMap::new(),
+            outbound_ids: Default::default(),
+            outbound_qos2: HashMap::new(),
             protocol_version: 5,
             write_buffer: BytesMut::with_capacity(4096),
             read_buffer: BytesMut::with_capacity(4096),
             batch_buffer: BytesMut::with_capacity(64 * 1024),
-            batch_payload_sizes: Vec::with_capacity(64),
             outbound_batch: Vec::with_capacity(64),
             ack_batch_buffer: BytesMut::with_capacity(4096),
             defer_ack_flush: false,
@@ -575,7 +578,10 @@ impl ClientHandler {
 
     pub(super) async fn write_ack_packet(&mut self, packet: Packet) -> Result<()> {
         if self.defer_ack_flush {
-            crate::transport::packet_io::encode_packet_to_buffer(&packet, &mut self.ack_batch_buffer)?;
+            crate::transport::packet_io::encode_packet_to_buffer(
+                &packet,
+                &mut self.ack_batch_buffer,
+            )?;
             if self.ack_batch_buffer.len() >= 64 * 1024 {
                 self.flush_ack_batch().await?;
             }

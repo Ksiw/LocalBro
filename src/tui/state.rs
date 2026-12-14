@@ -106,14 +106,41 @@ impl TuiState {
         }
     }
 
+    pub(super) fn report_action(&mut self, message: String) {
+        self.push_console(&message);
+        self.status_line = message;
+    }
+
+    pub(super) fn report_setting_edit(&mut self, setting: String) {
+        self.dirty = true;
+        self.report_action(format!(
+            "{}: {setting}",
+            self.lang.console_text.settings_pending
+        ));
+    }
+
+    pub(super) fn sync_edit(&mut self, backend: &BrokerBackend, message: String) {
+        self.dirty = true;
+        if !backend.is_connected() {
+            self.report_setting_edit(message);
+            return;
+        }
+        match backend.sync_settings(&self.settings, &self.lang.console_text) {
+            Ok(()) => self.report_action(message),
+            Err(error) => self.report_setting_edit(error),
+        }
+    }
+
     pub(crate) fn set_language(&mut self, backend: &BrokerBackend, code: String, lang: LangPack) {
         self.lang = lang;
         self.settings.language = code;
-        self.dirty = true;
-        self.status_line = match backend.sync_settings(&self.settings, &self.lang.console_text) {
-            Ok(()) => self.lang.status_lang_loaded.clone(),
-            Err(error) => error,
-        };
+        self.sync_edit(
+            backend,
+            format!(
+                "{}: {}",
+                self.lang.status_lang_loaded, self.settings.language
+            ),
+        );
     }
 
     pub(crate) fn poll_backend(&mut self, backend: &mut BrokerBackend) {
@@ -174,8 +201,7 @@ impl TuiState {
             if let Err(e) =
                 save_standalone_config(&self.config_path, &self.settings, &self.lang.console_text)
             {
-                self.push_console(e.clone());
-                self.status_line = e;
+                self.report_action(e);
                 return;
             }
             match spawn_daemon_and_wait(
@@ -191,12 +217,10 @@ impl TuiState {
                     self.dirty = false;
                     self.poll_backend(backend);
                     let msg = self.lang.status_daemon_started.clone();
-                    self.push_console(msg.clone());
-                    self.status_line = msg;
+                    self.report_action(msg);
                 }
                 Err(e) => {
-                    self.push_console(e.clone());
-                    self.status_line = e;
+                    self.report_action(e);
                 }
             }
             return;
@@ -207,12 +231,8 @@ impl TuiState {
                 &CtlRequest::SetSettings(Box::new(self.settings.clone())),
                 &self.lang.console_text,
             ) {
-                Ok(CtlResponse::Err(e)) => {
-                    self.status_line = e;
-                    return;
-                }
-                Err(e) => {
-                    self.status_line = e;
+                Ok(CtlResponse::Err(e)) | Err(e) => {
+                    self.report_action(e);
                     return;
                 }
                 _ => {}
@@ -225,16 +245,16 @@ impl TuiState {
         ) {
             Ok(CtlResponse::Ok(_)) => {
                 self.settings.auto_start = true;
-                self.status_line = self.lang.status_started.clone();
+                self.report_action(self.lang.status_started.clone());
             }
-            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
             _ => {}
         }
     }
 
     pub(crate) fn stop_broker(&mut self, backend: &mut BrokerBackend) {
         if !backend.connected {
-            self.status_line = self.lang.status_stop.clone();
+            self.report_action(self.lang.status_stop.clone());
             return;
         }
         match send_request_unix(
@@ -244,9 +264,9 @@ impl TuiState {
         ) {
             Ok(CtlResponse::Ok(_)) => {
                 self.settings.auto_start = false;
-                self.status_line = self.lang.status_stop.clone();
+                self.report_action(self.lang.console_text.stopping.clone());
             }
-            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
             _ => {}
         }
     }
@@ -262,12 +282,8 @@ impl TuiState {
                 &CtlRequest::SetSettings(Box::new(self.settings.clone())),
                 &self.lang.console_text,
             ) {
-                Ok(CtlResponse::Err(e)) => {
-                    self.status_line = e;
-                    return;
-                }
-                Err(e) => {
-                    self.status_line = e;
+                Ok(CtlResponse::Err(e)) | Err(e) => {
+                    self.report_action(e);
                     return;
                 }
                 _ => {}
@@ -278,8 +294,8 @@ impl TuiState {
             &CtlRequest::Restart,
             &self.lang.console_text,
         ) {
-            Ok(CtlResponse::Ok(_)) => self.status_line = self.lang.status_started.clone(),
-            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            Ok(CtlResponse::Ok(_)) => self.report_action(self.lang.console_text.restarted.clone()),
+            Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
             _ => {}
         }
     }
@@ -298,13 +314,11 @@ impl TuiState {
                 backend.running = false;
                 self.synced_controller_logs = 0;
                 let msg = self.lang.status_daemon_stopped.clone();
-                self.push_console(msg.clone());
-                self.status_line = msg;
+                self.report_action(msg);
                 false
             }
             Ok(CtlResponse::Err(e)) | Err(e) => {
-                self.push_console(e.clone());
-                self.status_line = e;
+                self.report_action(e);
                 false
             }
             _ => false,
@@ -318,18 +332,16 @@ impl TuiState {
                 Ok(()) => {
                     self.dirty = false;
                     let msg = format!("{}: {}", self.lang.status_saved, self.config_path.display());
-                    self.push_console(msg.clone());
-                    self.status_line = msg;
+                    self.report_action(msg);
                 }
                 Err(e) => {
-                    self.push_console(e.clone());
-                    self.status_line = e;
+                    self.report_action(e);
                 }
             }
             return;
         }
         if let Err(e) = backend.sync_settings(&self.settings, &self.lang.console_text) {
-            self.status_line = e;
+            self.report_action(e);
             return;
         }
         match send_request_unix(
@@ -339,9 +351,9 @@ impl TuiState {
         ) {
             Ok(CtlResponse::Ok(msg)) => {
                 self.dirty = false;
-                self.status_line = msg;
+                self.report_action(msg);
             }
-            Ok(CtlResponse::Err(e)) | Err(e) => self.status_line = e,
+            Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
             _ => {}
         }
     }

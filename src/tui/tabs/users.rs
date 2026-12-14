@@ -9,6 +9,7 @@ use ratatui::Frame;
 
 use crate::config::generate_device_key;
 use crate::file_picker::FilePickerState;
+use crate::i18n::message;
 
 use super::super::{BrokerBackend, EditTarget, MouseAction, TuiState, THEME};
 
@@ -31,18 +32,17 @@ pub(in crate::tui) fn handle_users_key(
         }
         KeyCode::Char('g') if len > 0 => {
             let key = generate_device_key();
-            if let Err(e) = state.settings.users[state.user_idx].set_password(&key) {
+            let user = &mut state.settings.users[state.user_idx];
+            if let Err(e) = user.set_password(&key) {
                 let text = &state.lang.console_text;
-                state.status_line = text.diagnostic(&text.password_hash_failed, e);
-            } else {
-                let name = state.settings.users[state.user_idx].username.clone();
-                state.dirty = true;
-                let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
-                crate::tui::copy_to_terminal_clipboard(&key);
-                let msg = format!("{} [{name}]: {key}", state.lang.status_key_copied);
-                backend.push_log(msg.clone());
-                state.status_line = msg;
+                state.report_action(text.diagnostic(&text.password_hash_failed, e));
+                return;
             }
+            let notice = format!("{} [{}]", state.lang.status_key_copied, user.username);
+            state.sync_edit(backend, notice);
+            crate::tui::copy_to_terminal_clipboard(&key);
+            state.status_line.push_str(": ");
+            state.status_line.push_str(&key);
         }
         KeyCode::Char('e') | KeyCode::Enter if len > 0 => {
             let name = state.settings.users[state.user_idx].username.clone();
@@ -52,19 +52,49 @@ pub(in crate::tui) fn handle_users_key(
             state.editing = Some((EditTarget::UserPassword(state.user_idx), String::new()));
         }
         KeyCode::Char(' ') if len > 0 => {
-            state.settings.users[state.user_idx].enabled =
-                !state.settings.users[state.user_idx].enabled;
-            state.dirty = true;
+            let user = &mut state.settings.users[state.user_idx];
+            user.enabled = !user.enabled;
+            let value = if user.enabled {
+                &state.lang.users_active
+            } else {
+                &state.lang.users_disabled
+            };
+            let setting = format!(
+                "{}: {} = {value}",
+                user.username,
+                state.lang.users_field_status.trim()
+            );
+            state.report_setting_edit(setting);
         }
         KeyCode::Char('r') if len > 0 => {
-            state.settings.users[state.user_idx].can_read =
-                !state.settings.users[state.user_idx].can_read;
-            state.dirty = true;
+            let user = &mut state.settings.users[state.user_idx];
+            user.can_read = !user.can_read;
+            let value = if user.can_read {
+                &state.lang.users_allowed
+            } else {
+                &state.lang.users_denied
+            };
+            let setting = format!(
+                "{}: {} = {value}",
+                user.username,
+                state.lang.users_field_read.trim()
+            );
+            state.report_setting_edit(setting);
         }
         KeyCode::Char('w') if len > 0 => {
-            state.settings.users[state.user_idx].can_write =
-                !state.settings.users[state.user_idx].can_write;
-            state.dirty = true;
+            let user = &mut state.settings.users[state.user_idx];
+            user.can_write = !user.can_write;
+            let value = if user.can_write {
+                &state.lang.users_allowed
+            } else {
+                &state.lang.users_denied
+            };
+            let setting = format!(
+                "{}: {} = {value}",
+                user.username,
+                state.lang.users_field_write.trim()
+            );
+            state.report_setting_edit(setting);
         }
         KeyCode::Char('d') if len > 0 => {
             let removed = state.settings.users.remove(state.user_idx);
@@ -72,7 +102,10 @@ pub(in crate::tui) fn handle_users_key(
                 state.user_idx -= 1;
             }
             state.dirty = true;
-            state.status_line = format!("{}: {}", state.lang.users_deleted, removed.username);
+            state.report_action(message(
+                &state.lang.console_text.user_deleted,
+                &removed.username,
+            ));
         }
         _ => {}
     }

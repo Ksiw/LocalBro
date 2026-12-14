@@ -1,0 +1,50 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 15K of event 'cpu-clock:u'
+# Event count (approx.): 30701402560
+#
+# Overhead       Samples  Shared Object     Symbol                                                                                                                                                                                                                   IPC   [IPC Coverage]
+# ........  ............  ................  .......................................................................................................................................................................................................................  ....................
+#
+    11.01%          1687  arm-q2            [.] mqtt5::broker::reactor::dispatch                                                                                                                                                                                     -      -
+     9.84%          1508  arm-q2            [.] __aarch64_cas8_acq_rel                                                                                                                                                                                               -      -
+     7.48%          1146  arm-q2            [.] mqtt5::broker::reactor::handle_packet                                                                                                                                                                                -      -
+     7.37%          1129  arm-q2            [.] mqtt5::broker::reactor::routes::Routes::visit_inner                                                                                                                                                                  -      -
+     6.06%           929  arm-q2            [.] _ZN71_$LT$core..hash..sip..Hasher$LT$S$GT$$u20$as$u20$core..hash..Hasher$GT$5write17h5e9f8fc5eb3f040aE.llvm.12018453292775843564                                                                                     -      -
+     5.46%           836  arm-q2            [.] core::hash::BuildHasher::hash_one                                                                                                                                                                                    -      -
+     4.82%           738  arm-q2            [.] mqtt5::broker::reactor::Client::drain_pending                                                                                                                                                                        -      -
+     4.26%           652  arm-q2            [.] __aarch64_ldadd8_rel                                                                                                                                                                                                 -      -
+     3.86%           591  arm-q2            [.] mqtt5::broker::reactor::Client::queue_publish                                                                                                                                                                        -      -
+     3.69%           565  arm-q2            [.] mqtt5::broker::reactor::schedule_delivery                                                                                                                                                                            -      -
+     3.56%           545  arm-q2            [.] mqtt5::broker::reactor::Batches::push                                                                                                                                                                                -      -
+     2.98%           457  arm-q2            [.] <mqtt5::broker::reactor::Payload as core::convert::From<&[u8]>>::from                                                                                                                                                -      -
+     2.92%           448  arm-q2            [.] core::hash::BuildHasher::hash_one                                                                                                                                                                                    -      -
+     2.79%           428  arm-q2            [.] mqtt5::broker::reactor::worker                                                                                                                                                                                       -      -
+     2.66%           408  arm-q2            [.] core::str::pattern::Pattern::is_contained_in                                                                                                                                                                         -      -
+     2.42%           370  arm-q2            [.] mqtt5::broker::reactor::handle_packet::_$u7b$$u7b$closure$u7d$$u7d$::h2864106357c55f5d                                                                                                                               -      -
+     2.28%           349  arm-q2            [.] mqtt5::broker::reactor::str_at                                                                                                                                                                                       -      -
+     2.27%           348  arm-q2            [.] core::str::converts::from_utf8                                                                                                                                                                                       -      -
+     2.25%           345  arm-q2            [.] _ZN124_$LT$arc_swap..strategy..hybrid..HybridStrategy$LT$Cfg$GT$$u20$as$u20$arc_swap..strategy..sealed..InnerStrategy$LT$T$GT$$GT$4load28_$u7b$$u7b$closure$u7d$$u7d$17hc49cecf562d27a57E.llvm.13145672132928741198  -      -
+     2.22%           340  arm-q2            [.] __aarch64_swp8_acq_rel                                                                                                                                                                                               -      -
+     1.46%           224  arm-q2            [.] arc_swap::debt::list::LocalNode::with                                                                                                                                                                                -      -
+     1.42%           218  arm-q2            [.] mqtt5::broker::reactor::Client::prepare_output                                                                                                                                                                       -      -
+     1.36%           209  arm-q2            [.] __aarch64_ldadd8_relax                                                                                                                                                                                               -      -
+     0.83%           127  libc.so.6         [.] memcmp                                                                                                                                                                                                               -      -
+     0.80%           123  arm-q2            [.] core::ptr::drop_in_place<mqtt5::broker::reactor::Delivery>                                                                                                                                                           -      -
+     0.59%            91  arm-q2            [.] memcpy@plt                                                                                                                                                                                                           -      -
+     0.39%            59  libc.so.6         [.] 0x00000000000a3080                                                                                                                                                                                                   -      -
+     0.27%            42  libc.so.6         [.] 0x00000000000a30d0                                                                                                                                                                                                   -      -
+     0.26%            40  libc.so.6         [.] 0x00000000000a30d8                                                                                                                                                                                                   -      -
+     0.26%            40  libc.so.6         [.] 0x00000000000a318c                                                                                                                                                                                                   -      -
+     0.24%            37  libc.so.6         [.] 0x00000000000a30dc                                                                                                                                                                                                   -      -
+     0.20%            31  libc.so.6         [.] 0x00000000000a30b8                                                                                                                                                                                                   -      -
+     0.18%            27  libc.so.6         [.] 0x00000000000a30d4                                                                                                                                                                                                   -      -
+     0.18%            27  libc.so.6         [.] 0x00000000000a3194                                                                                                                                                                                                   -      -
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

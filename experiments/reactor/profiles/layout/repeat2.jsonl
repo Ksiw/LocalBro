@@ -1,0 +1,74 @@
+{"initial_ms": 3.68}
+{"qos": 2, "stalled": 10, "fast": 990}
+{"elapsed": 0.11, "rss_kib": 6920, "probe_ms": 9.35}
+{"elapsed": 5.13, "rss_kib": 15924, "probe_ms": 12.91}
+{"elapsed": 10.14, "rss_kib": 18748, "probe_ms": 4.01}
+{"elapsed": 15.15, "rss_kib": 19332, "probe_ms": 13.31}
+{"elapsed": 20.21, "rss_kib": 32748, "probe_ms": 54.53}
+{"elapsed": 25.23, "rss_kib": 47428, "probe_ms": 21.44}
+{"offset": 0, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 130356, "pub_acks": 130292, "recv_msgs": 0, "pub_rate": 4344.9, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 30.22, "rss_kib": 20692, "probe_ms": 9.2}
+{"elapsed": 35.24, "rss_kib": 23932, "probe_ms": 11.81}
+{"elapsed": 40.25, "rss_kib": 24172, "probe_ms": 15.49}
+{"elapsed": 45.42, "rss_kib": 24240, "probe_ms": 170.81}
+{"elapsed": 50.46, "rss_kib": 35240, "probe_ms": 37.67}
+{"elapsed": 55.57, "rss_kib": 50392, "probe_ms": 106.74}
+{"offset": 30, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 109892, "pub_acks": 109828, "recv_msgs": 0, "pub_rate": 3662.8, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 60.36, "rss_kib": 40796, "probe_ms": 9.09}
+{"elapsed": 65.37, "rss_kib": 40796, "probe_ms": 4.55}
+{"elapsed": 70.4, "rss_kib": 40880, "probe_ms": 30.92}
+{"elapsed": 75.41, "rss_kib": 40920, "probe_ms": 8.09}
+{"elapsed": 80.46, "rss_kib": 43040, "probe_ms": 49.2}
+{"elapsed": 85.48, "rss_kib": 58736, "probe_ms": 16.75}
+{"offset": 60, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 98956, "pub_acks": 98892, "recv_msgs": 0, "pub_rate": 3298.3, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 90.5, "rss_kib": 48456, "probe_ms": 9.16}
+{"elapsed": 95.51, "rss_kib": 48476, "probe_ms": 9.91}
+{"elapsed": 100.52, "rss_kib": 48576, "probe_ms": 2.94}
+{"elapsed": 105.52, "rss_kib": 48596, "probe_ms": 3.88}
+{"elapsed": 110.53, "rss_kib": 48596, "probe_ms": 4.67}
+{"elapsed": 115.54, "rss_kib": 55320, "probe_ms": 8.58}
+{"offset": 90, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 89589, "pub_acks": 89525, "recv_msgs": 0, "pub_rate": 2986.1, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 120.65, "rss_kib": 56268, "probe_ms": 9.13}
+{"elapsed": 125.67, "rss_kib": 56288, "probe_ms": 19.78}
+{"elapsed": 130.68, "rss_kib": 56384, "probe_ms": 7.96}
+{"elapsed": 135.72, "rss_kib": 56472, "probe_ms": 34.58}
+{"elapsed": 140.75, "rss_kib": 56484, "probe_ms": 36.26}
+{"elapsed": 145.76, "rss_kib": 63596, "probe_ms": 7.95}
+{"offset": 120, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 93933, "pub_acks": 93869, "recv_msgs": 0, "pub_rate": 3130.8, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 150.83, "rss_kib": 58368, "probe_ms": 18.58}
+{"elapsed": 155.88, "rss_kib": 58484, "probe_ms": 45.28}
+{"elapsed": 160.9, "rss_kib": 58484, "probe_ms": 14.66}
+{"elapsed": 165.9, "rss_kib": 58504, "probe_ms": 0.87}
+{"elapsed": 170.96, "rss_kib": 59232, "probe_ms": 58.71}
+{"elapsed": 176.1, "rss_kib": 72596, "probe_ms": 134.03}
+{"offset": 150, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 97334, "pub_acks": 97270, "recv_msgs": 0, "pub_rate": 3244.3, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 180.97, "rss_kib": 59468, "probe_ms": 8.83}
+{"elapsed": 186.11, "rss_kib": 59600, "probe_ms": 136.86}
+{"elapsed": 191.12, "rss_kib": 59600, "probe_ms": 9.16}
+{"elapsed": 196.15, "rss_kib": 59620, "probe_ms": 31.55}
+{"elapsed": 201.17, "rss_kib": 63592, "probe_ms": 23.91}
+{"elapsed": 206.2, "rss_kib": 75600, "probe_ms": 27.77}
+{"offset": 180, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 102236, "pub_acks": 102172, "recv_msgs": 0, "pub_rate": 3407.7, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 211.09, "rss_kib": 62172, "probe_ms": 9.11}
+{"elapsed": 216.1, "rss_kib": 62172, "probe_ms": 4.24}
+{"elapsed": 221.14, "rss_kib": 62292, "probe_ms": 40.46}
+{"elapsed": 226.24, "rss_kib": 62324, "probe_ms": 100.98}
+{"elapsed": 231.3, "rss_kib": 63816, "probe_ms": 54.54}
+{"elapsed": 236.32, "rss_kib": 73344, "probe_ms": 23.33}
+{"offset": 210, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 101683, "pub_acks": 101619, "recv_msgs": 0, "pub_rate": 3389.2, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 241.25, "rss_kib": 64536, "probe_ms": 9.44}
+{"elapsed": 246.28, "rss_kib": 64536, "probe_ms": 21.16}
+{"elapsed": 251.29, "rss_kib": 64536, "probe_ms": 13.9}
+{"elapsed": 256.33, "rss_kib": 64536, "probe_ms": 34.33}
+{"elapsed": 261.42, "rss_kib": 64536, "probe_ms": 90.42}
+{"elapsed": 266.48, "rss_kib": 78264, "probe_ms": 62.07}
+{"offset": 240, "window": {"mode": "pub", "elapsed_s": 30.002, "conn_ok": 1, "conn_err": 0, "pub_msgs": 99508, "pub_acks": 99444, "recv_msgs": 0, "pub_rate": 3316.7, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"elapsed": 271.63, "rss_kib": 64536, "probe_ms": 224.91}
+{"elapsed": 276.65, "rss_kib": 64536, "probe_ms": 16.76}
+{"elapsed": 281.69, "rss_kib": 64536, "probe_ms": 36.02}
+{"elapsed": 286.69, "rss_kib": 64536, "probe_ms": 5.75}
+{"elapsed": 291.72, "rss_kib": 64540, "probe_ms": 30.09}
+{"elapsed": 296.73, "rss_kib": 68124, "probe_ms": 9.51}
+{"offset": 270, "window": {"mode": "pub", "elapsed_s": 30.003, "conn_ok": 1, "conn_err": 0, "pub_msgs": 94884, "pub_acks": 94820, "recv_msgs": 0, "pub_rate": 3162.4, "recv_rate": 0.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}}
+{"publisher": {"pub_msgs": 1018371, "pub_acks": 1017731}, "subscriber": {"mode": "sub", "elapsed_s": 318.01, "conn_ok": 990, "conn_err": 0, "pub_msgs": 0, "pub_acks": 0, "recv_msgs": 1008134820, "pub_rate": 0.0, "recv_rate": 3170135.0, "p50_us": 0.0, "p95_us": 0.0, "p99_us": 0.0, "p999_us": 0.0, "max_us": 0.0}, "gap": 52470}
+{"recovered_ms": 8.72, "rss_kib": 56100}

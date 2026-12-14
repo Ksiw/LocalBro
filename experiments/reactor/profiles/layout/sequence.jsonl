@@ -1,0 +1,10 @@
+{"n": 1000, "suback": 1000, "rss_kib": 6428, "probe_ms": 10.31}
+{"n": 1000, "cycle": 0, "ack_burst_per_qos": 64, "delayed_percent": 1, "probe_ms": 3.13, "rss_kib": 7348}
+{"n": 1000, "cycle": 0, "ack_burst_per_qos": 64, "delayed_percent": 10, "probe_ms": 10.2, "rss_kib": 7472}
+{"n": 1000, "cycle": 0, "recovered": true, "seq": 938, "rss_kib": 7772, "probe_ms": 6.48}
+{"n": 1000, "cycle": 1, "ack_burst_per_qos": 64, "delayed_percent": 1, "probe_ms": 5.31, "rss_kib": 7772}
+{"n": 1000, "cycle": 1, "ack_burst_per_qos": 64, "delayed_percent": 10, "probe_ms": 4.53, "rss_kib": 7792}
+{"n": 1000, "cycle": 1, "recovered": true, "seq": 1876, "rss_kib": 7860, "probe_ms": 4.96}
+{"n": 1000, "cycle": 2, "ack_burst_per_qos": 64, "delayed_percent": 1, "probe_ms": 7.45, "rss_kib": 7860}
+{"n": 1000, "cycle": 2, "ack_burst_per_qos": 64, "delayed_percent": 10, "probe_ms": 0.6, "rss_kib": 7860}
+{"n": 1000, "cycle": 2, "recovered": true, "seq": 2814, "rss_kib": 7900, "probe_ms": 4.17}

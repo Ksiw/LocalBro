@@ -120,30 +120,15 @@ impl ClientHandler {
         true
     }
 
-    pub(super) fn next_packet_id(&mut self) -> u16 {
-        let id = self.next_packet_id;
-        self.next_packet_id = if self.next_packet_id == u16::MAX {
-            1
-        } else {
-            self.next_packet_id + 1
-        };
-        id
-    }
-
-    pub(super) fn advance_packet_id_past_inflight(&mut self) {
-        let mut candidate = self.next_packet_id;
-        for _ in 0..u16::MAX {
-            if !self.outbound_inflight.contains_key(&candidate)
-                && !self.inflight_publishes.contains_key(&candidate)
-            {
-                self.next_packet_id = candidate;
-                return;
-            }
-            candidate = if candidate == u16::MAX {
-                1
-            } else {
-                candidate + 1
-            };
+    pub(super) fn outbound_packet_id(&mut self, requested: Option<u16>) -> Result<u16> {
+        if let Some(id) = requested.filter(|id| *id != 0 && !self.outbound_ids.contains(id)) {
+            return Ok(id);
         }
+        let id = self
+            .outbound_ids
+            .next_free(self.next_packet_id)
+            .ok_or_else(|| MqttError::ProtocolError("outbound packet IDs exhausted".into()))?;
+        self.next_packet_id = id.wrapping_add(1).max(1);
+        Ok(id)
     }
 }

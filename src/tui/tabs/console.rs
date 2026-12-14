@@ -9,6 +9,26 @@ use ratatui::Frame;
 
 use super::super::{BrokerBackend, TuiState, THEME};
 
+fn password_prefix(input: &str) -> Option<&str> {
+    let mut remaining = input.trim_start();
+    let mut next_word = || {
+        let end = remaining
+            .find(char::is_whitespace)
+            .unwrap_or(remaining.len());
+        let (word, rest) = remaining.split_at(end);
+        remaining = rest.trim_start();
+        word
+    };
+    match (next_word(), next_word()) {
+        ("user", "add" | "passwd") => {
+            next_word();
+        }
+        ("set", "bridge_pass") => {}
+        _ => return None,
+    }
+    (!remaining.is_empty()).then(|| &input[..input.len() - remaining.len()])
+}
+
 pub(in crate::tui) fn handle_console_key(
     key: KeyEvent,
     state: &mut TuiState,
@@ -26,8 +46,12 @@ pub(in crate::tui) fn handle_console_key(
             state.console_history_idx = None;
             state.console_scroll = 0;
             if !cmd.is_empty() {
-                state.console_history.push(cmd.clone());
-                state.push_console(format!("> {cmd}"));
+                if let Some(prefix) = password_prefix(&cmd) {
+                    state.push_console(format!("> {prefix}********"));
+                } else {
+                    state.console_history.push(cmd.clone());
+                    state.push_console(format!("> {cmd}"));
+                }
                 return crate::console_cmd::execute_console_command(&cmd, state, backend);
             }
         }
@@ -82,7 +106,14 @@ pub(in crate::tui) fn handle_console_key(
 
 pub(in crate::tui) fn draw_console_tab(f: &mut Frame, state: &TuiState, area: Rect) {
     let inner_width = area.width.saturating_sub(4).max(10) as usize;
-    let prompt_text = format!("> {}_", state.console_input);
+    let input = &state.console_input;
+    let prompt_text = match password_prefix(input) {
+        Some(prefix) => {
+            let mask = "*".repeat(input[prefix.len()..].chars().count());
+            format!("> {prefix}{mask}_")
+        }
+        None => format!("> {input}_"),
+    };
     let char_count = prompt_text.chars().count();
     let wrapped_lines = char_count.div_ceil(inner_width).max(1);
     let prompt_height = (wrapped_lines as u16 + 2).clamp(3, area.height.saturating_sub(4).max(3));
@@ -114,7 +145,12 @@ pub(in crate::tui) fn draw_console_tab(f: &mut Frame, state: &TuiState, area: Re
         .rev()
         .skip(scroll)
         .take(out_height)
-        .map(|l| Line::from(Span::styled(format!(" {l}"), Style::default().fg(THEME.text_light))))
+        .map(|l| {
+            Line::from(Span::styled(
+                format!(" {l}"),
+                Style::default().fg(THEME.text_light),
+            ))
+        })
         .collect();
 
     let scroll_tag = if scroll > 0 {
@@ -133,4 +169,56 @@ pub(in crate::tui) fn draw_console_tab(f: &mut Frame, state: &TuiState, area: Re
             scroll_tag
         ));
     f.render_widget(Paragraph::new(out_lines).block(out_block), chunks[1]);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::config::{BrokerUser, StandaloneBrokerConfig};
+    use crate::i18n::LangPack;
+
+    #[test]
+    fn password_commands_run_without_retaining_secrets() {
+        let mut state = TuiState::new(
+            StandaloneBrokerConfig {
+                users: vec![BrokerUser {
+                    username: "sensor".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            PathBuf::new(),
+            PathBuf::new(),
+            PathBuf::new(),
+            LangPack::en(),
+        );
+        let mut backend = BrokerBackend {
+            socket_path: PathBuf::new(),
+            connected: false,
+            running: false,
+        };
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        for command in [
+            "status",
+            "user\u{2003}passwd  sensor  first-secret",
+            "user add sensor2 second-secret",
+            "set bridge_pass third-secret with spaces",
+        ] {
+            state.console_input = command.into();
+            handle_console_key(enter, &mut state, &mut backend);
+        }
+        assert_eq!(state.console_history, ["status"]);
+        assert!(state.settings.users.iter().all(BrokerUser::has_password));
+        assert_eq!(state.settings.bridge.password, "third-secret with spaces");
+        assert!(state
+            .console_lines
+            .iter()
+            .all(|line| !line.contains("-secret")));
+        assert!(state
+            .console_lines
+            .iter()
+            .any(|line| line.contains("> set bridge_pass ********")));
+    }
 }

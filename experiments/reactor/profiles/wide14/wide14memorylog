@@ -1,0 +1,5 @@
+Experimental MQTT 3.1.1 reactor on 127.0.0.1:36311, 8 workers
+delivery: required_retries=0 required_queue_disconnects=0 recipient_errors=0
+routing: snapshot=256 locked=0 samples=0 acquire_ns_total=0
+traffic: qos0_received=256 qos0_encoded=2560000 written_bytes=36065004 unsent_bytes=0
+pressure: output_drops=0 batch_drops=0 channel_drops=0 missing_recipient=0 pauses=0 max_output_bytes=56 max_pending_messages=0 max_batch_messages=5000 max_worker_batches=1

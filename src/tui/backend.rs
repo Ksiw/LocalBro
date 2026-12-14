@@ -21,8 +21,6 @@ impl BrokerBackend {
         self.connected && self.running
     }
 
-    pub fn push_log(&self, _msg: String) {}
-
     pub fn sync_settings(
         &self,
         settings: &StandaloneBrokerConfig,
@@ -36,7 +34,7 @@ impl BrokerBackend {
             )? {
                 CtlResponse::Ok(_) => Ok(()),
                 CtlResponse::Err(e) => Err(e),
-                _ => Ok(()),
+                _ => Err(text.unexpected_response.clone()),
             }
         } else {
             Ok(())

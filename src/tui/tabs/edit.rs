@@ -1,9 +1,13 @@
 //! Inline field editing and file-picker path application.
 
+use std::num::NonZeroU16;
+use std::path::Path;
+
 use crate::config::{import_users_from_file, BrokerUser};
-use crate::i18n::LangPack;
+use crate::i18n::{message, LangPack};
 
 use super::super::{BrokerBackend, EditTarget, TuiState};
+use super::helpers::display_or_dash;
 
 pub(crate) fn apply_path_choice(
     state: &mut TuiState,
@@ -12,47 +16,16 @@ pub(crate) fn apply_path_choice(
     path: String,
 ) {
     match target {
-        EditTarget::StorageDir => {
-            state.settings.storage_dir = (!path.trim().is_empty()).then_some(path);
-            state.dirty = true;
-        }
-        EditTarget::TlsCert => {
-            state.settings.tls.certfile = path;
-            state.dirty = true;
-        }
-        EditTarget::TlsKey => {
-            state.settings.tls.keyfile = path;
-            state.dirty = true;
-        }
-        EditTarget::TlsCa => {
-            state.settings.tls.cacertfile = path;
-            state.dirty = true;
-        }
-        EditTarget::BridgeCa => {
-            state.settings.bridge.ca_certfile = path;
-            state.dirty = true;
-        }
-        EditTarget::ImportUsers => {
-            match import_users_from_file(
-                std::path::Path::new(&path),
-                &mut state.settings.users,
-                &state.lang.console_text,
-            ) {
-                Ok(count) => {
-                    state.dirty = true;
-                    state.status_line = format!("{}: {count}", state.lang.status_users_imported);
-                }
-                Err(e) => state.status_line = e,
-            }
-        }
-        EditTarget::LanguageFile => match LangPack::load_for(&path, &state.lang.console_text) {
-            Ok(pack) => state.set_language(backend, path, pack),
-            Err(e) => {
-                state.status_line =
-                    crate::i18n::message(&state.lang.console_text.language_failed, &e)
-            }
+        EditTarget::ImportUsers => match import_users(state, &path) {
+            Ok(message) => state.report_setting_edit(message),
+            Err(error) => state.report_action(error),
         },
-        _ => {}
+        EditTarget::LanguageFile => change_language_file(state, backend, path),
+        _ => {
+            if let Some(setting) = set_path(state, target, path) {
+                state.report_setting_edit(setting);
+            }
+        }
     }
 }
 
@@ -63,143 +36,159 @@ pub(in crate::tui) fn apply_edit(
     value: String,
 ) {
     let trimmed = value.trim();
-    match target {
-        EditTarget::MqttPort => parse_port(
-            trimmed,
-            &mut state.settings.mqtt_port,
-            &mut state.dirty,
-            &mut state.status_line,
-            &state.lang,
-        ),
+    let result = match target {
+        EditTarget::MqttPort
+        | EditTarget::WsPort
+        | EditTarget::WssPort
+        | EditTarget::TlsPort
+        | EditTarget::BridgePort => {
+            let Ok(port) = trimmed.parse::<NonZeroU16>() else {
+                state.report_action(state.lang.err_bad_port.clone());
+                return;
+            };
+            let (setting, label) = match target {
+                EditTarget::MqttPort => (&mut state.settings.mqtt_port, &state.lang.row_mqtt_port),
+                EditTarget::WsPort => (&mut state.settings.websocket_port, &state.lang.row_ws_port),
+                EditTarget::WssPort => (
+                    &mut state.settings.websocket_tls_port,
+                    &state.lang.row_wss_port,
+                ),
+                EditTarget::TlsPort => (&mut state.settings.tls.port, &state.lang.row_tls_port),
+                EditTarget::BridgePort => {
+                    (&mut state.settings.bridge.port, &state.lang.row_bridge_port)
+                }
+                _ => unreachable!(),
+            };
+            *setting = port.get();
+            Ok(format!("{label} = {port}"))
+        }
         EditTarget::MaxSubscriptionsPerClient => match trimmed.parse::<usize>() {
             Ok(limit) => {
                 state.settings.max_subscriptions_per_client = limit;
-                state.dirty = true;
+                Ok(format!(
+                    "{} = {limit}",
+                    state.lang.row_max_subscriptions_per_client
+                ))
             }
-            Err(_) => state.status_line = state.lang.err_bad_subscription_limit.clone(),
+            Err(_) => Err(state.lang.err_bad_subscription_limit.clone()),
         },
-        EditTarget::WsPort => parse_port(
-            trimmed,
-            &mut state.settings.websocket_port,
-            &mut state.dirty,
-            &mut state.status_line,
-            &state.lang,
-        ),
-        EditTarget::WssPort => parse_port(
-            trimmed,
-            &mut state.settings.websocket_tls_port,
-            &mut state.dirty,
-            &mut state.status_line,
-            &state.lang,
-        ),
-        EditTarget::TlsPort => parse_port(
-            trimmed,
-            &mut state.settings.tls.port,
-            &mut state.dirty,
-            &mut state.status_line,
-            &state.lang,
-        ),
-        EditTarget::BridgePort => parse_port(
-            trimmed,
-            &mut state.settings.bridge.port,
-            &mut state.dirty,
-            &mut state.status_line,
-            &state.lang,
-        ),
-        EditTarget::StorageDir => {
-            state.settings.storage_dir = (!trimmed.is_empty()).then(|| trimmed.to_string());
-            state.dirty = true;
-        }
-        EditTarget::TlsCert => {
-            state.settings.tls.certfile = trimmed.to_string();
-            state.dirty = true;
-        }
-        EditTarget::TlsKey => {
-            state.settings.tls.keyfile = trimmed.to_string();
-            state.dirty = true;
-        }
-        EditTarget::TlsCa => {
-            state.settings.tls.cacertfile = trimmed.to_string();
-            state.dirty = true;
-        }
-        EditTarget::BridgeCa => {
-            state.settings.bridge.ca_certfile = trimmed.to_string();
-            state.dirty = true;
+        EditTarget::StorageDir
+        | EditTarget::TlsCert
+        | EditTarget::TlsKey
+        | EditTarget::TlsCa
+        | EditTarget::BridgeCa => {
+            let Some(setting) = set_path(state, target, trimmed.to_string()) else {
+                return;
+            };
+            Ok(setting)
         }
         EditTarget::BridgeHost => {
             state.settings.bridge.host = trimmed.to_string();
-            state.dirty = true;
+            Ok(describe_setting(&state.lang.row_bridge_host, trimmed))
         }
         EditTarget::BridgeClientId => {
             state.settings.bridge.client_id = trimmed.to_string();
-            state.dirty = true;
+            Ok(describe_setting(&state.lang.row_bridge_client_id, trimmed))
         }
         EditTarget::BridgeUsername => {
             state.settings.bridge.username = trimmed.to_string();
-            state.dirty = true;
+            Ok(describe_setting(&state.lang.row_bridge_username, trimmed))
         }
         EditTarget::BridgePassword => {
             state.settings.bridge.password = value;
-            state.dirty = true;
+            Ok(state.lang.row_bridge_password.clone())
         }
         EditTarget::BridgeForwardTopic => {
             state.settings.bridge.forward_topic = trimmed.to_string();
-            state.dirty = true;
+            Ok(describe_setting(&state.lang.row_bridge_fwd_topic, trimmed))
         }
         EditTarget::BridgeSubTopic => {
             state.settings.bridge.subscription_topic = trimmed.to_string();
-            state.dirty = true;
+            Ok(describe_setting(&state.lang.row_bridge_sub_topic, trimmed))
         }
-        EditTarget::NewUser => {
-            if !trimmed.is_empty() {
-                state.settings.users.push(BrokerUser {
-                    username: trimmed.to_string(),
-                    ..Default::default()
-                });
-                state.user_idx = state.settings.users.len() - 1;
-                state.dirty = true;
-                backend.push_log(format!("+user {trimmed}"));
-            }
+        EditTarget::NewUser if !trimmed.is_empty() => {
+            state.settings.users.push(BrokerUser {
+                username: trimmed.to_string(),
+                ..Default::default()
+            });
+            state.user_idx = state.settings.users.len() - 1;
+            Ok(message(&state.lang.console_text.user_added, trimmed))
         }
-        EditTarget::RenameUser(idx) => {
-            if !trimmed.is_empty() {
-                if let Some(user) = state.settings.users.get_mut(idx) {
-                    user.username = trimmed.to_string();
-                    state.dirty = true;
-                }
-            }
+        EditTarget::RenameUser(idx) if !trimmed.is_empty() => {
+            let Some(user) = state.settings.users.get_mut(idx) else {
+                return;
+            };
+            let old_name = std::mem::replace(&mut user.username, trimmed.to_string());
+            Ok(message(
+                &state.lang.console_text.user_renamed,
+                &format!("{old_name} → {trimmed}"),
+            ))
         }
         EditTarget::UserPassword(idx) => {
-            if let Some(user) = state.settings.users.get_mut(idx) {
-                match user.set_password(&value) {
-                    Ok(()) => {
-                        state.dirty = true;
-                        state.status_line =
-                            format!("{} {}", state.lang.users_password_updated, user.username);
-                    }
-                    Err(e) => {
-                        let text = &state.lang.console_text;
-                        state.status_line = text.diagnostic(&text.password_hash_failed, e);
-                    }
+            let Some(user) = state.settings.users.get_mut(idx) else {
+                return;
+            };
+            match user.set_password(&value) {
+                Ok(()) => Ok(format!(
+                    "{} {}",
+                    state.lang.users_password_updated, user.username
+                )),
+                Err(error) => {
+                    let text = &state.lang.console_text;
+                    Err(text.diagnostic(&text.password_hash_failed, error))
                 }
             }
         }
-        EditTarget::ImportUsers => {
-            apply_path_choice(state, backend, EditTarget::ImportUsers, value)
-        }
+        EditTarget::ImportUsers => import_users(state, &value),
         EditTarget::LanguageFile => {
-            apply_path_choice(state, backend, EditTarget::LanguageFile, value)
+            change_language_file(state, backend, value);
+            return;
         }
+        EditTarget::NewUser | EditTarget::RenameUser(_) => return,
+    };
+    match result {
+        Ok(message) => state.sync_edit(backend, message),
+        Err(error) => state.report_action(error),
     }
-    let _ = backend.sync_settings(&state.settings, &state.lang.console_text);
 }
 
-fn parse_port(raw: &str, target: &mut u16, dirty: &mut bool, status: &mut String, lang: &LangPack) {
-    match raw.parse::<u16>() {
-        Ok(p) if p > 0 => {
-            *target = p;
-            *dirty = true;
+fn describe_setting(label: &str, value: &str) -> String {
+    format!("{label} = {}", display_or_dash(value))
+}
+
+fn set_path(state: &mut TuiState, target: EditTarget, path: String) -> Option<String> {
+    let (setting, label) = match target {
+        EditTarget::StorageDir => {
+            let message = describe_setting(&state.lang.row_storage_dir, &path);
+            state.settings.storage_dir = (!path.trim().is_empty()).then_some(path);
+            return Some(message);
         }
-        _ => *status = lang.err_bad_port.clone(),
+        EditTarget::TlsCert => (&mut state.settings.tls.certfile, &state.lang.row_tls_cert),
+        EditTarget::TlsKey => (&mut state.settings.tls.keyfile, &state.lang.row_tls_key),
+        EditTarget::TlsCa => (&mut state.settings.tls.cacertfile, &state.lang.row_tls_ca),
+        EditTarget::BridgeCa => (
+            &mut state.settings.bridge.ca_certfile,
+            &state.lang.row_bridge_ca,
+        ),
+        _ => return None,
+    };
+    let message = describe_setting(label, &path);
+    *setting = path;
+    Some(message)
+}
+
+fn import_users(state: &mut TuiState, path: &str) -> Result<String, String> {
+    let count = import_users_from_file(
+        Path::new(path),
+        &mut state.settings.users,
+        &state.lang.console_text,
+    )?;
+    Ok(format!("{}: {count}", state.lang.status_users_imported))
+}
+
+fn change_language_file(state: &mut TuiState, backend: &BrokerBackend, path: String) {
+    match LangPack::load_for(&path, &state.lang.console_text) {
+        Ok(pack) => state.set_language(backend, path, pack),
+        Err(e) => state.report_action(message(&state.lang.console_text.language_failed, &e)),
     }
 }
