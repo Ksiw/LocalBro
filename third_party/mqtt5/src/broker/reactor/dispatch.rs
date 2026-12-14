@@ -28,7 +28,18 @@ fn close_client(id: ClientId, client: &mut Client, poll: &Poll, shared: &Shared)
         return;
     }
     for topic in &client.subscriptions {
-        if let Some(list) = router.subscriptions.get_mut(topic.as_str()) {
+        if let Some((group, filter)) = parse_shared_filter(topic) {
+            let key = (Arc::from(group), Arc::from(filter));
+            if let Some(entry) = router.shared_subs.get_mut(&key) {
+                entry.subs.retain(|sub| sub.client != id);
+                if entry.subs.is_empty() {
+                    router.shared_subs.remove(&key);
+                }
+            }
+            shared
+                .has_shared_subs
+                .store(!router.shared_subs.is_empty(), Ordering::Relaxed);
+        } else if let Some(list) = router.subscriptions.get_mut(topic.as_str()) {
             list.retain(|sub| sub.client != id);
             if list.is_empty() {
                 router.subscriptions.remove(topic.as_str());

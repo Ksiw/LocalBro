@@ -92,7 +92,16 @@ fn finish_connect(
         client.replay = replay.into_iter().map(|(_, id)| id).collect();
         let filters: Vec<_> = session.subscriptions.keys().cloned().collect();
         for filter in &filters {
-            if let Some(subs) = router.subscriptions.get_mut(filter) {
+            if let Some((group, sub_filter)) = parse_shared_filter(filter) {
+                let key = (Arc::from(group), Arc::from(sub_filter));
+                if let Some(entry) = router.shared_subs.get_mut(&key) {
+                    for sub in &mut entry.subs {
+                        if sub.persistent_id.as_deref() == Some(client_id.as_str()) {
+                            sub.client = id;
+                        }
+                    }
+                }
+            } else if let Some(subs) = router.subscriptions.get_mut(filter) {
                 for sub in subs {
                     if sub.persistent_id.as_deref() == Some(client_id.as_str()) {
                         sub.client = id;
