@@ -23,6 +23,7 @@ struct Client {
     protocol: Protocol,
     session_expiry: u32,
     v5_receive_maximum: u16,
+    v5_max_packet_size: u32,
     aliases: Option<Box<aliases::Aliases>>,
     read_eof: bool,
     buffered_work: bool,
@@ -77,6 +78,7 @@ impl Client {
             protocol: Protocol::V311,
             session_expiry: u32::MAX,
             v5_receive_maximum: u16::MAX,
+            v5_max_packet_size: u32::MAX,
             aliases: None,
             read_eof: false,
             buffered_work: false,
@@ -196,7 +198,11 @@ impl Client {
             16384..=2097151 => 3,
             _ => 4,
         };
-        self.prepare_output(1 + length_bytes + len)?;
+        let total = 1 + length_bytes + len;
+        if v5 && total > self.v5_max_packet_size as usize {
+            return Ok(());
+        }
+        self.prepare_output(total)?;
         let out = &mut self.output;
         if len < 128 {
             out.extend_from_slice(&[flags, len as u8, 0, topic.len() as u8]);

@@ -88,7 +88,9 @@ pub(super) fn decode_frames(raw: &mut Vec<u8>, out_mqtt: &mut Vec<u8>, pong_out:
             None
         };
         let payload_len = usize::try_from(len)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "ws frame too large"))?;
+            .ok()
+            .filter(|&n| n <= 16 * 1024 * 1024 && out_mqtt.len().saturating_add(n) <= 16 * 1024 * 1024)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "ws frame too large"))?;
         if raw.len() < pos + payload_len {
             break;
         }

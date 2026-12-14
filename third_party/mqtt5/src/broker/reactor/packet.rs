@@ -61,8 +61,9 @@ fn handle_packet(
                     return reject_v5(client, 0x83, true);
                 }
                 client.v5_receive_maximum = match v5_connect_properties(body, &mut pos) {
-                    Ok((maximum, alias_maximum, expiry)) => {
+                    Ok((maximum, alias_maximum, expiry, max_packet_size)) => {
                         client.session_expiry = expiry;
+                        client.v5_max_packet_size = max_packet_size;
                         client.aliases = Some(Box::new(aliases::Aliases::new(alias_maximum)));
                         maximum
                     }

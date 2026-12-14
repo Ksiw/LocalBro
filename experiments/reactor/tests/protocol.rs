@@ -1854,7 +1854,7 @@ fn experimental_v5_rejects_unsupported_properties_and_qos_without_side_effects()
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     rejected
-        .write_all(b"\x10\x14\0\x04MQTT\x05\x02\0\0\x05\x27\0\0\x04\0\0\x02id")
+        .write_all(b"\x10\x14\0\x04MQTT\x05\x02\0\0\x05\x15\0\x02ab\0\x02id")
         .unwrap();
     assert_eq!(receive(&mut rejected), b"\x20\x03\0\x83\0");
     let mut qos = connect_v5(addr, "v5-qos");

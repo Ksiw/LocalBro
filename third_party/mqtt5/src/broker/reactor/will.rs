@@ -7,6 +7,8 @@ pub(super) struct Will {
     qos: u8,
     retain: bool,
     delay: u32,
+    expiry: Option<u32>,
+    props: Option<Arc<[u8]>>,
     deadline: Option<Instant>,
     owner: ClientId,
     #[cfg(feature = "security-preparation")]
@@ -24,22 +26,76 @@ pub(super) fn parse(
         return Ok(None);
     }
     let mut delay = None;
+    let mut expiry = None;
+    let mut raw_props = Vec::new();
     if v5 {
         let len = varint_at(body, pos)?;
         let end = pos.checked_add(len).ok_or(io::ErrorKind::InvalidData)?;
         let props = body.get(*pos..end).ok_or(io::ErrorKind::InvalidData)?;
         *pos = end;
         let mut i = 0;
+        let mut seen = 0u8;
         while i < props.len() {
-            if varint_at(props, &mut i)? != 0x18 {
-                return Err(io::ErrorKind::Unsupported.into());
+            let prop_id = varint_at(props, &mut i)?;
+            match prop_id {
+                0x18 => {
+                    if delay.is_some() {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    let bytes = props.get(i..i + 4).ok_or(io::ErrorKind::InvalidData)?;
+                    delay = Some(u32::from_be_bytes(bytes.try_into().unwrap()));
+                    i += 4;
+                }
+                0x02 => {
+                    if expiry.is_some() {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    let bytes = props.get(i..i + 4).ok_or(io::ErrorKind::InvalidData)?;
+                    expiry = Some(u32::from_be_bytes(bytes.try_into().unwrap()));
+                    i += 4;
+                }
+                0x01 => {
+                    if seen & 1 != 0 {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    seen |= 1;
+                    let val = *props.get(i).ok_or(io::ErrorKind::InvalidData)?;
+                    if val > 1 {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    raw_props.extend_from_slice(&[0x01, val]);
+                    i += 1;
+                }
+                0x03 | 0x08 => {
+                    let bit = if prop_id == 0x03 { 2 } else { 4 };
+                    if seen & bit != 0 {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    seen |= bit;
+                    let start = i;
+                    let _ = str_at(props, &mut i)?;
+                    raw_props.push(prop_id as u8);
+                    raw_props.extend_from_slice(&props[start..i]);
+                }
+                0x09 => {
+                    if seen & 8 != 0 {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    seen |= 8;
+                    let start = i;
+                    let _ = bytes_at(props, &mut i)?;
+                    raw_props.push(0x09);
+                    raw_props.extend_from_slice(&props[start..i]);
+                }
+                0x26 => {
+                    let start = i;
+                    let _ = str_at(props, &mut i)?;
+                    let _ = str_at(props, &mut i)?;
+                    raw_props.push(0x26);
+                    raw_props.extend_from_slice(&props[start..i]);
+                }
+                _ => return Err(io::ErrorKind::Unsupported.into()),
             }
-            if delay.is_some() {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            let bytes = props.get(i..i + 4).ok_or(io::ErrorKind::InvalidData)?;
-            delay = Some(u32::from_be_bytes(bytes.try_into().unwrap()));
-            i += 4;
         }
     }
     let topic = str_at(body, pos)?;
@@ -52,6 +108,8 @@ pub(super) fn parse(
         qos: (flags >> 3) & 3,
         retain: flags & 32 != 0,
         delay: delay.unwrap_or(0),
+        expiry,
+        props: (!raw_props.is_empty()).then(|| Arc::from(raw_props)),
         deadline: None,
         owner,
         #[cfg(feature = "security-preparation")]
@@ -130,8 +188,9 @@ impl Will {
                     &self.payload,
                     self.qos,
                     false,
-                    None,
-                    None,
+                    self.expiry
+                        .map(|s| Instant::now() + Duration::from_secs(u64::from(s))),
+                    self.props.clone(),
                     &mut batches,
                     shared,
                     None,

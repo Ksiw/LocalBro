@@ -47,8 +47,12 @@ impl Client {
             16384..=2097151 => 3,
             _ => 4,
         };
+        let total = 1 + length_bytes + len;
+        if v5 && total > self.v5_max_packet_size as usize {
+            return Ok(());
+        }
         // Check the entire frame before writing even its first byte.
-        self.prepare_output(1 + length_bytes + len)?;
+        self.prepare_output(total)?;
         let out = &mut self.output;
         if len < 128 {
             // A one-byte Remaining Length also bounds the topic to 125 bytes.

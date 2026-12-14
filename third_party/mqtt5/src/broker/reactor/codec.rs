@@ -154,7 +154,7 @@ fn varint_at(data: &[u8], pos: &mut usize) -> io::Result<usize> {
 
 /// Only CONNECT properties whose semantics are fully met by this QoS 0/1 clean
 /// subset are accepted. All others are rejected before session creation.
-fn v5_connect_properties(data: &[u8], pos: &mut usize) -> io::Result<(u16, u16, u32)> {
+fn v5_connect_properties(data: &[u8], pos: &mut usize) -> io::Result<(u16, u16, u32, u32)> {
     let length = varint_at(data, pos)?;
     let end = pos
         .checked_add(length)
@@ -164,6 +164,7 @@ fn v5_connect_properties(data: &[u8], pos: &mut usize) -> io::Result<(u16, u16, 
     let mut receive_maximum = u16::MAX;
     let mut alias_maximum = 0;
     let mut expiry = 0;
+    let mut max_packet_size = u32::MAX;
     while *pos < end {
         let id = varint_at(&data[..end], pos)?;
         if !seen.insert(id) {
@@ -199,6 +200,18 @@ fn v5_connect_properties(data: &[u8], pos: &mut usize) -> io::Result<(u16, u16, 
                 expiry = u32::from_be_bytes(bytes.try_into().unwrap());
                 *pos += 4;
             }
+            // Maximum Packet Size, must be > 0.
+            0x27 => {
+                let bytes = data
+                    .get(*pos..*pos + 4)
+                    .filter(|_| *pos + 4 <= end)
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                max_packet_size = u32::from_be_bytes(bytes.try_into().unwrap());
+                if max_packet_size == 0 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                *pos += 4;
+            }
             // We never send optional problem/response information.
             0x17 | 0x19 => {
                 let value = *data
@@ -213,7 +226,7 @@ fn v5_connect_properties(data: &[u8], pos: &mut usize) -> io::Result<(u16, u16, 
             _ => return Err(io::ErrorKind::Unsupported.into()),
         }
     }
-    Ok((receive_maximum, alias_maximum, expiry))
+    Ok((receive_maximum, alias_maximum, expiry, max_packet_size))
 }
 
 fn bytes_at<'a>(data: &'a [u8], pos: &mut usize) -> io::Result<&'a [u8]> {
