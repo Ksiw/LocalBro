@@ -364,3 +364,94 @@ impl AuthPool {
 #[cfg(test)]
 #[path = "security_tests.rs"]
 mod tests;
+
+pub(crate) struct AuthSystem {
+    pub(crate) provider: std::sync::Arc<ComprehensiveAuthProvider>,
+    pub(crate) pool: AuthPool,
+    next_generation: std::sync::atomic::AtomicU64,
+}
+impl AuthSystem {
+    #[cfg(test)]
+    pub(crate) fn test_instance() -> std::sync::Arc<Self> {
+        let provider = std::sync::Arc::new(ComprehensiveAuthProvider::new());
+        let pool = AuthPool::new(provider.clone(), false, 1, 1).unwrap();
+        std::sync::Arc::new(Self {
+            provider,
+            pool,
+            next_generation: std::sync::atomic::AtomicU64::new(1),
+        })
+    }
+    pub(crate) fn from_environment() -> std::io::Result<Option<std::sync::Arc<Self>>> {
+        use std::io;
+        let names = [
+            "LOCALBRO_EXPERIMENTAL_AUTH",
+            "LOCALBRO_AUTH_PASSWORDS",
+            "LOCALBRO_AUTH_ACL",
+            "LOCALBRO_AUTH_ALLOW_ANONYMOUS",
+        ];
+        if !names.iter().any(|name| std::env::var_os(name).is_some()) {
+            return Ok(None);
+        }
+        if std::env::var_os("LOCALBRO_EXPERIMENTAL_AUTH").is_none_or(|v| v != "1") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "experimental auth requires LOCALBRO_EXPERIMENTAL_AUTH=1",
+            ));
+        }
+        let passwords = std::env::var_os("LOCALBRO_AUTH_PASSWORDS").ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "LOCALBRO_AUTH_PASSWORDS is required",
+            )
+        })?;
+        let acl = std::env::var_os("LOCALBRO_AUTH_ACL").ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "LOCALBRO_AUTH_ACL is required")
+        })?;
+        let allow = match std::env::var_os("LOCALBRO_AUTH_ALLOW_ANONYMOUS") {
+            None => false,
+            Some(value) if value == "0" => false,
+            Some(value) if value == "1" => true,
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "LOCALBRO_AUTH_ALLOW_ANONYMOUS must be 0 or 1",
+                ))
+            }
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let provider = std::sync::Arc::new(
+            runtime
+                .block_on(prepare_auth(Path::new(&passwords), Path::new(&acl), allow))
+                .map_err(io::Error::other)?,
+        );
+        let pool = AuthPool::new(provider.clone(), allow, 2, 64)?;
+        Ok(Some(std::sync::Arc::new(Self {
+            provider,
+            pool,
+            next_generation: std::sync::atomic::AtomicU64::new(1),
+        })))
+    }
+
+    pub(crate) fn ticket(&self, client: super::ClientId) -> std::io::Result<AuthTicket> {
+        use std::sync::atomic::Ordering;
+        let request_generation = self
+            .next_generation
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map_err(|_| std::io::Error::other("auth generation exhausted"))?;
+        Ok(AuthTicket {
+            client,
+            request_generation,
+        })
+    }
+
+    pub(crate) fn authorize_publish(&self, user: Option<&str>, topic: &str) -> bool {
+        futures::executor::block_on(self.provider.acl_manager().check_publish(user, topic))
+    }
+    pub(crate) fn authorize_subscribe(&self, user: Option<&str>, filter: &str) -> bool {
+        futures::executor::block_on(self.provider.acl_manager().check_subscribe(user, filter))
+    }
+}

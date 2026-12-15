@@ -55,6 +55,11 @@ impl MioBroker {
         supported.max_retained_message_size=config.max_retained_message_size;
         supported.max_subscriptions_per_client=config.max_subscriptions_per_client;
         supported.storage_config=config.storage_config.clone();
+        #[cfg(feature = "security-preparation")]
+        {
+            supported.tls_config = config.tls_config.clone();
+            supported.auth_config = config.auth_config.clone();
+        }
         let actual=serde_json::to_value(config).map_err(|e|e.to_string())?;
         let expected=serde_json::to_value(supported).map_err(|e|e.to_string())?;
         for (key,value) in actual.as_object().ok_or("invalid broker settings")? {
