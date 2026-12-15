@@ -146,12 +146,22 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
             }))
         })
         .transpose()?;
+    let ws_listener = shared.settings.ws_listener.as_ref().and_then(|l| l.try_clone().ok());
     let mut next_worker = 0usize;
     let mut last_sys = Instant::now();
     while !stopping.load(Ordering::Relaxed) {
         if shared.settings.stats.is_some() && last_sys.elapsed() >= Duration::from_secs(10) {
             publish_sys_topics(&shared);
             last_sys = Instant::now();
+        }
+        if let Some(ws_l) = &ws_listener {
+            while let Ok((stream, _)) = ws_l.accept() {
+                if stream.set_nonblocking(true).is_ok() && stream.set_nodelay(true).is_ok() {
+                    let target = &shared.workers[next_worker % count];
+                    next_worker = next_worker.wrapping_add(1);
+                    target.hand_off(stream, transport::TransportMode::Plain, &stopping);
+                }
+            }
         }
         if worker_threads.iter().any(thread::JoinHandle::is_finished) {
             result=Err(io::Error::other("Mio worker exited"));

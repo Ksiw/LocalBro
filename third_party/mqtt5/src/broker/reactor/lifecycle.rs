@@ -15,6 +15,7 @@ pub(super) struct Settings {
     pub qos2: bool,
     pub mqtt5: bool,
     pub snapshot_dir: Option<std::path::PathBuf>,
+    pub ws_listener: Option<TcpListener>,
 }
 
 impl Settings {
@@ -60,6 +61,7 @@ impl MioBroker {
             supported.tls_config = config.tls_config.clone();
             supported.auth_config = config.auth_config.clone();
         }
+        supported.websocket_config = config.websocket_config.clone();
         let actual=serde_json::to_value(config).map_err(|e|e.to_string())?;
         let expected=serde_json::to_value(supported).map_err(|e|e.to_string())?;
         for (key,value) in actual.as_object().ok_or("invalid broker settings")? {
@@ -75,6 +77,12 @@ impl MioBroker {
         let address=config.bind_addresses[0];
         let listener=TcpListener::bind(address).map_err(|e|format!("Mio TCP {address}: {e}"))?;
         let stats=Arc::new(BrokerStats::new());
+        let ws_listener = config
+            .websocket_config
+            .as_ref()
+            .and_then(|ws| ws.bind_addresses.first().copied())
+            .map(|addr| TcpListener::bind(addr).map_err(|e| format!("Mio WS {addr}: {e}")))
+            .transpose()?;
         let snapshot_dir = config
             .storage_config
             .enable_persistence
@@ -89,6 +97,7 @@ impl MioBroker {
             qos2: true,
             mqtt5: true,
             snapshot_dir,
+            ws_listener,
             ..Default::default()
         };
         Ok(Self {listener:Some(listener),settings:Some(settings),stats,shutdown:broadcast::channel(1).0,ready:watch::channel(false).0})
