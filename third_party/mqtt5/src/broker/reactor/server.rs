@@ -147,7 +147,12 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
         })
         .transpose()?;
     let mut next_worker = 0usize;
+    let mut last_sys = Instant::now();
     while !stopping.load(Ordering::Relaxed) {
+        if shared.settings.stats.is_some() && last_sys.elapsed() >= Duration::from_secs(10) {
+            publish_sys_topics(&shared);
+            last_sys = Instant::now();
+        }
         if worker_threads.iter().any(thread::JoinHandle::is_finished) {
             result=Err(io::Error::other("Mio worker exited"));
             stopping.store(true,Ordering::Release);
@@ -192,5 +197,30 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
     }
 
     result
+}
+
+fn publish_sys_topics(shared: &Shared) {
+    let Some(stats) = &shared.settings.stats else {
+        return;
+    };
+    let entries = [
+        ("$SYS/broker/version", format!("mqtt5-mio/{}", env!("CARGO_PKG_VERSION"))),
+        ("$SYS/broker/uptime", format!("{} seconds", stats.uptime_seconds())),
+        ("$SYS/broker/clients/connected", stats.clients_connected.load(Ordering::Relaxed).to_string()),
+        ("$SYS/broker/messages/received", stats.messages_received.load(Ordering::Relaxed).to_string()),
+        ("$SYS/broker/messages/sent", stats.messages_sent.load(Ordering::Relaxed).to_string()),
+    ];
+    let mut router = shared.router.lock().unwrap();
+    for (topic, value) in entries {
+        router.retained.insert(
+            topic.to_string(),
+            RetainedMessage {
+                payload: Arc::from(value.as_bytes()),
+                qos: 0,
+                expires_at: None,
+                props: None,
+            },
+        );
+    }
 }
 
