@@ -16,6 +16,7 @@ pub(super) struct Settings {
     pub mqtt5: bool,
     pub snapshot_dir: Option<std::path::PathBuf>,
     pub ws_listener: Option<TcpListener>,
+    pub bridges: Vec<crate::broker::bridge::BridgeConfig>,
 }
 
 impl Settings {
@@ -62,6 +63,7 @@ impl MioBroker {
             supported.auth_config = config.auth_config.clone();
         }
         supported.websocket_config = config.websocket_config.clone();
+        supported.bridges = config.bridges.clone();
         let actual=serde_json::to_value(config).map_err(|e|e.to_string())?;
         let expected=serde_json::to_value(supported).map_err(|e|e.to_string())?;
         for (key,value) in actual.as_object().ok_or("invalid broker settings")? {
@@ -98,6 +100,7 @@ impl MioBroker {
             mqtt5: true,
             snapshot_dir,
             ws_listener,
+            bridges: config.bridges.clone(),
             ..Default::default()
         };
         Ok(Self {listener:Some(listener),settings:Some(settings),stats,shutdown:broadcast::channel(1).0,ready:watch::channel(false).0})
