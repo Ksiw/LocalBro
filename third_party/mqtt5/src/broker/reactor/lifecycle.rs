@@ -16,7 +16,12 @@ pub(super) struct Settings {
     pub mqtt5: bool,
     pub snapshot_dir: Option<std::path::PathBuf>,
     pub ws_listener: Option<TcpListener>,
+    pub wss_listener: Option<TcpListener>,
     pub bridges: Vec<crate::broker::bridge::BridgeConfig>,
+    #[cfg(feature = "security-preparation")]
+    pub tls_config: Option<crate::broker::config::TlsConfig>,
+    #[cfg(feature = "security-preparation")]
+    pub auth_config: crate::broker::config::AuthConfig,
 }
 
 impl Settings {
@@ -63,6 +68,7 @@ impl MioBroker {
             supported.auth_config = config.auth_config.clone();
         }
         supported.websocket_config = config.websocket_config.clone();
+        supported.websocket_tls_config = config.websocket_tls_config.clone();
         supported.bridges = config.bridges.clone();
         let actual=serde_json::to_value(config).map_err(|e|e.to_string())?;
         let expected=serde_json::to_value(supported).map_err(|e|e.to_string())?;
@@ -85,6 +91,12 @@ impl MioBroker {
             .and_then(|ws| ws.bind_addresses.first().copied())
             .map(|addr| TcpListener::bind(addr).map_err(|e| format!("Mio WS {addr}: {e}")))
             .transpose()?;
+        let wss_listener = config
+            .websocket_tls_config
+            .as_ref()
+            .and_then(|ws| ws.bind_addresses.first().copied())
+            .map(|addr| TcpListener::bind(addr).map_err(|e| format!("Mio WSS {addr}: {e}")))
+            .transpose()?;
         let snapshot_dir = config
             .storage_config
             .enable_persistence
@@ -100,7 +112,12 @@ impl MioBroker {
             mqtt5: true,
             snapshot_dir,
             ws_listener,
+            wss_listener,
             bridges: config.bridges.clone(),
+            #[cfg(feature = "security-preparation")]
+            tls_config: config.tls_config.clone(),
+            #[cfg(feature = "security-preparation")]
+            auth_config: config.auth_config.clone(),
             ..Default::default()
         };
         Ok(Self {listener:Some(listener),settings:Some(settings),stats,shutdown:broadcast::channel(1).0,ready:watch::channel(false).0})
@@ -114,11 +131,51 @@ impl MioBroker {
         let mut shutdown=self.shutdown.subscribe();
         let listener=self.listener.take().ok_or_else(||io::Error::other("Mio already started"))?;
         let mut settings=self.settings.take().unwrap();
+        let local_addr = listener.local_addr()?;
+        let ws_target_addr = settings
+            .ws_listener
+            .as_ref()
+            .and_then(|l| l.local_addr().ok())
+            .unwrap_or(local_addr);
+        let wss_listener = settings.wss_listener.take();
+        let bridges = std::mem::take(&mut settings.bridges);
         let snapshot_dir = settings.snapshot_dir.take();
+        #[cfg(feature = "security-preparation")]
+        let tls_listener = if let Some(tls) = settings.tls_config.take() {
+            let server_config = security::prepare_tls(&tls)
+                .await
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            let addr = tls.bind_addresses.first().copied().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "TLS config requires bind address")
+            })?;
+            let listener = TcpListener::bind(addr)?;
+            Some((listener, Arc::new(server_config)))
+        } else {
+            None
+        };
+        #[cfg(feature = "security-preparation")]
+        let auth = match (
+            settings.auth_config.password_file.as_deref(),
+            settings.auth_config.acl_file.as_deref(),
+        ) {
+            (Some(passwords), Some(acl)) => {
+                let provider =
+                    security::prepare_auth(passwords, acl, settings.auth_config.allow_anonymous)
+                        .await
+                        .map_err(|e| io::Error::other(e.to_string()))?;
+                Some(security::AuthSystem::from_provider(
+                    Arc::new(provider),
+                    settings.auth_config.allow_anonymous,
+                )?)
+            }
+            _ => None,
+        };
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         let ready=self.ready.clone();
         let stopping=Arc::new(AtomicBool::new(false));
         let flag=stopping.clone();
+        #[cfg(feature = "security-preparation")]
+        let wss_tls_cfg = tls_listener.as_ref().map(|(_, cfg)| Arc::clone(cfg));
         let mut task=tokio::task::spawn_blocking(move || {
             let snapshot = snapshot_dir
                 .as_deref()
@@ -128,13 +185,45 @@ impl MioBroker {
                 })
                 .transpose()?;
             serve(listener,workers,flag,settings,snapshot,
-                #[cfg(feature="security-preparation")] None,
-                #[cfg(feature="security-preparation")] None,
+                #[cfg(feature="security-preparation")] auth,
+                #[cfg(feature="security-preparation")] tls_listener,
                 |address| {
                     eprintln!("LocalBro engine=mio MQTT 3.1.1 TCP {address} (experimental)");
                     ready.send_replace(true);
                 })
         });
+        #[cfg(feature = "security-preparation")]
+        let wss_task = match (wss_listener, wss_tls_cfg) {
+            (Some(wss_std), Some(tls_cfg)) => {
+                wss_std.set_nonblocking(true)?;
+                let wss_tcp = tokio::net::TcpListener::from_std(wss_std)?;
+                let acceptor = tokio_rustls::TlsAcceptor::from(tls_cfg);
+                Some(tokio::spawn(async move {
+                    while let Ok((stream, _)) = wss_tcp.accept().await {
+                        let acceptor = acceptor.clone();
+                        tokio::spawn(async move {
+                            if let Ok(mut tls_stream) = acceptor.accept(stream).await {
+                                if let Ok(mut target) =
+                                    tokio::net::TcpStream::connect(ws_target_addr).await
+                                {
+                                    let _ = tokio::io::copy_bidirectional(
+                                        &mut tls_stream,
+                                        &mut target,
+                                    )
+                                    .await;
+                                }
+                            }
+                        });
+                    }
+                }))
+            }
+            _ => None,
+        };
+        let bridge_tasks = if bridges.is_empty() {
+            Vec::new()
+        } else {
+            bridges::spawn_bridges(local_addr, bridges)
+        };
         struct Stop(Arc<AtomicBool>);
         impl Drop for Stop {
             fn drop(&mut self) {self.0.store(true,Ordering::Release);}
@@ -144,6 +233,13 @@ impl MioBroker {
             result=&mut task=>result,
             _=shutdown.recv()=>{drop(guard);task.await}
         };
+        for handle in bridge_tasks {
+            handle.abort();
+        }
+        #[cfg(feature = "security-preparation")]
+        if let Some(handle) = wss_task {
+            handle.abort();
+        }
         self.ready.send_replace(false);
         result.map_err(io::Error::other)?
     }

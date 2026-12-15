@@ -50,7 +50,12 @@ pub(in crate::tui) fn draw_server_tab(
         ),
         Row::Field(&l.row_stop, l.row_stop_hint.clone(), None, false),
         Row::Field(&l.row_restart, l.row_restart_hint.clone(), None, false),
-        Row::Field(&l.row_save, state.config_path.display().to_string(), None, false),
+        Row::Field(
+            &l.row_save,
+            state.config_path.display().to_string(),
+            None,
+            false,
+        ),
         Row::Field(&l.row_reset, l.row_reset_hint.clone(), None, false),
         Row::Field(
             &l.row_language,
@@ -73,11 +78,36 @@ pub(in crate::tui) fn draw_server_tab(
         ),
         Row::Section(&l.sec_network),
         Row::Field(&l.row_bind, bind_str, None, false),
-        Row::Field(&l.row_mqtt_port, s.mqtt_port.to_string(), Some(EditTarget::MqttPort), false),
-        Row::Field(&l.row_ws_enabled, toggle_str(l, s.websocket_enabled), None, false),
-        Row::Field(&l.row_ws_port, s.websocket_port.to_string(), Some(EditTarget::WsPort), false),
-        Row::Field(&l.row_wss_enabled, toggle_str(l, s.websocket_tls_enabled), None, false),
-        Row::Field(&l.row_wss_port, s.websocket_tls_port.to_string(), Some(EditTarget::WssPort), false),
+        Row::Field(
+            &l.row_mqtt_port,
+            s.mqtt_port.to_string(),
+            Some(EditTarget::MqttPort),
+            false,
+        ),
+        Row::Field(
+            &l.row_ws_enabled,
+            toggle_str(l, s.websocket_enabled),
+            None,
+            false,
+        ),
+        Row::Field(
+            &l.row_ws_port,
+            s.websocket_port.to_string(),
+            Some(EditTarget::WsPort),
+            false,
+        ),
+        Row::Field(
+            &l.row_wss_enabled,
+            toggle_str(l, s.websocket_tls_enabled),
+            None,
+            false,
+        ),
+        Row::Field(
+            &l.row_wss_port,
+            s.websocket_tls_port.to_string(),
+            Some(EditTarget::WssPort),
+            false,
+        ),
         Row::Section(&l.sec_access),
         Row::Field(
             &l.row_require_auth,
@@ -95,7 +125,12 @@ pub(in crate::tui) fn draw_server_tab(
             Some(EditTarget::MaxSubscriptionsPerClient),
             false,
         ),
-        Row::Field(&l.row_persist_retained, toggle_str(l, s.persist_retained), None, false),
+        Row::Field(
+            &l.row_persist_retained,
+            toggle_str(l, s.persist_retained),
+            None,
+            false,
+        ),
         Row::Field(
             &l.row_storage_dir,
             display_or_dash(s.storage_dir.as_deref().unwrap_or("")),
@@ -103,22 +138,92 @@ pub(in crate::tui) fn draw_server_tab(
             true,
         ),
         Row::Section(&l.sec_tls),
-        Row::Field(&l.row_tls_enabled, toggle_str(l, s.tls.enabled), None, false),
-        Row::Field(&l.row_tls_port, s.tls.port.to_string(), Some(EditTarget::TlsPort), false),
-        Row::Field(&l.row_tls_cert, display_or_dash(&s.tls.certfile), Some(EditTarget::TlsCert), true),
-        Row::Field(&l.row_tls_key, display_or_dash(&s.tls.keyfile), Some(EditTarget::TlsKey), true),
-        Row::Field(&l.row_tls_ca, display_or_dash(&s.tls.cacertfile), Some(EditTarget::TlsCa), true),
-        Row::Field(&l.row_tls_verify_peer, toggle_str(l, s.tls.verify_peer), None, false),
-        Row::Field(&l.row_tls_fail_no_peer, toggle_str(l, s.tls.fail_if_no_peer_cert), None, false),
+        Row::Field(
+            &l.row_tls_enabled,
+            toggle_str(l, s.tls.enabled),
+            None,
+            false,
+        ),
+        Row::Field(
+            &l.row_tls_port,
+            s.tls.port.to_string(),
+            Some(EditTarget::TlsPort),
+            false,
+        ),
+        Row::Field(
+            &l.row_tls_cert,
+            display_or_dash(&s.tls.certfile),
+            Some(EditTarget::TlsCert),
+            true,
+        ),
+        Row::Field(
+            &l.row_tls_key,
+            display_or_dash(&s.tls.keyfile),
+            Some(EditTarget::TlsKey),
+            true,
+        ),
+        Row::Field(
+            &l.row_tls_ca,
+            display_or_dash(&s.tls.cacertfile),
+            Some(EditTarget::TlsCa),
+            true,
+        ),
+        Row::Field(
+            &l.row_tls_verify_peer,
+            toggle_str(l, s.tls.verify_peer),
+            None,
+            false,
+        ),
+        Row::Field(
+            &l.row_tls_fail_no_peer,
+            toggle_str(l, s.tls.fail_if_no_peer_cert),
+            None,
+            false,
+        ),
         Row::Section(&l.sec_bridge),
-        Row::Field(&l.row_bridge_enabled, toggle_str(l, s.bridge.enabled), None, false),
-        Row::Field(&l.row_bridge_tls, toggle_str(l, s.bridge.use_tls), None, false),
-        Row::Field(&l.row_bridge_ca, display_or_dash(&s.bridge.ca_certfile), Some(EditTarget::BridgeCa), true),
-        Row::Field(&l.row_bridge_host, display_or_dash(&s.bridge.host), Some(EditTarget::BridgeHost), false),
-        Row::Field(&l.row_bridge_port, s.bridge.port.to_string(), Some(EditTarget::BridgePort), false),
+        Row::Field(
+            &l.row_bridge_enabled,
+            toggle_str(l, s.bridge.enabled),
+            None,
+            false,
+        ),
+        Row::Field(
+            &l.row_bridge_tls,
+            toggle_str(l, s.bridge.use_tls),
+            None,
+            false,
+        ),
+        Row::Field(
+            &l.row_bridge_ca,
+            display_or_dash(&s.bridge.ca_certfile),
+            Some(EditTarget::BridgeCa),
+            true,
+        ),
+        Row::Field(
+            &l.row_bridge_host,
+            display_or_dash(&s.bridge.host),
+            Some(EditTarget::BridgeHost),
+            false,
+        ),
+        Row::Field(
+            &l.row_bridge_port,
+            s.bridge.port.to_string(),
+            Some(EditTarget::BridgePort),
+            false,
+        ),
         Row::Field(&l.row_bridge_proto, proto_str.to_string(), None, false),
-        Row::Field(&l.row_bridge_client_id, display_or_dash(&s.bridge.client_id), Some(EditTarget::BridgeClientId), false),
-        Row::Field(&l.row_bridge_username, display_or_dash(&s.bridge.username), Some(EditTarget::BridgeUsername), false),
+        Row::Field(
+            &l.row_bridge_client_id,
+            display_or_dash(&s.bridge.client_id),
+            Some(EditTarget::BridgeClientId),
+            false,
+        ),
+        Row::Field(
+            &l.row_bridge_username,
+            display_or_dash(&s.bridge.username),
+            Some(EditTarget::BridgeUsername),
+            false,
+        ),
         Row::Field(
             &l.row_bridge_password,
             if s.bridge.password.is_empty() {
@@ -129,8 +234,18 @@ pub(in crate::tui) fn draw_server_tab(
             Some(EditTarget::BridgePassword),
             false,
         ),
-        Row::Field(&l.row_bridge_fwd_topic, display_or_dash(&s.bridge.forward_topic), Some(EditTarget::BridgeForwardTopic), false),
-        Row::Field(&l.row_bridge_sub_topic, display_or_dash(&s.bridge.subscription_topic), Some(EditTarget::BridgeSubTopic), false),
+        Row::Field(
+            &l.row_bridge_fwd_topic,
+            display_or_dash(&s.bridge.forward_topic),
+            Some(EditTarget::BridgeForwardTopic),
+            false,
+        ),
+        Row::Field(
+            &l.row_bridge_sub_topic,
+            display_or_dash(&s.bridge.subscription_topic),
+            Some(EditTarget::BridgeSubTopic),
+            false,
+        ),
     ];
 
     let items: Vec<ListItem> = rows
@@ -191,7 +306,11 @@ pub(in crate::tui) fn draw_server_tab(
         .border_style(Style::default().fg(THEME.border_active))
         .style(Style::default().bg(THEME.bg))
         .title(l.settings_title.as_str());
-    f.render_stateful_widget(List::new(items).block(block), area, &mut state.server_list_state);
+    f.render_stateful_widget(
+        List::new(items).block(block),
+        area,
+        &mut state.server_list_state,
+    );
 
     let offset = state.server_list_state.offset();
     let visible_rows = area.height.saturating_sub(2) as usize;

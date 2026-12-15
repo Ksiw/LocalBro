@@ -6,10 +6,10 @@ use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
-use super::state::TuiState;
 use super::backend::BrokerBackend;
-use super::{MouseAction, THEME};
 use super::render::draw_tui_button;
+use super::state::TuiState;
+use super::{MouseAction, THEME};
 
 pub(super) struct ConfirmModalSpec<'a> {
     pub width: u16,
@@ -42,7 +42,10 @@ pub(super) fn draw_two_button_confirm_modal(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(Span::styled(spec.title, Style::default().fg(THEME.highlight)))
+        .title(Span::styled(
+            spec.title,
+            Style::default().fg(THEME.highlight),
+        ))
         .style(Style::default().bg(THEME.bg).fg(spec.border_color));
     f.render_widget(block, popup);
 

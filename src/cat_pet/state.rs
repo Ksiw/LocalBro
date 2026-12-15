@@ -191,7 +191,10 @@ impl CatPet {
         let max_x = bounds.right().saturating_sub(w).max(bounds.x);
         let max_y = bounds.bottom().saturating_sub(h).max(bounds.y);
         let cx = self.x.clamp(bounds.x, max_x);
-        let cy = self.y.saturating_sub(self.jump_height).clamp(bounds.y, max_y);
+        let cy = self
+            .y
+            .saturating_sub(self.jump_height)
+            .clamp(bounds.y, max_y);
         Rect::new(cx, cy, w, h)
     }
 

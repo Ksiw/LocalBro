@@ -33,7 +33,9 @@ pub fn check_standalone_config(
 }
 
 pub fn check_tls_config(config: &BrokerConfig, text: &ConsoleText) -> Result<(), String> {
-    if crate::runner::use_mio()? {return mqtt5::broker::reactor::MioBroker::validate(config);}
+    if crate::runner::use_mio()? {
+        return mqtt5::broker::reactor::MioBroker::validate(config);
+    }
     if let Some(tls) = &config.tls_config {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()

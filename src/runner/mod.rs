@@ -24,7 +24,9 @@ async fn open_broker(
     text: &ConsoleText,
     mut warn: impl FnMut(String) + Send,
 ) -> Result<Engine, String> {
-    if use_mio()? {return mqtt5::broker::reactor::MioBroker::bind(config).map(Engine::Mio);}
+    if use_mio()? {
+        return mqtt5::broker::reactor::MioBroker::bind(config).map(|b| Engine::Mio(Box::new(b)));
+    }
     let mut fatal = Vec::new();
     let result = MqttBroker::with_config_reporting_bind_failures(
         config,
@@ -40,7 +42,7 @@ async fn open_broker(
         },
     )
     .await;
-    result.map(|b|Engine::Tokio(Box::new(b))).map_err(|error| {
+    result.map(|b| Engine::Tokio(Box::new(b))).map_err(|error| {
         let reason = text.mqtt_error(&error);
         if fatal.is_empty() {
             message(&text.broker_start_failed, reason)

@@ -1,0 +1,6 @@
+{"n": 1000, "q": 0, "retained": 0, "workers": 8, "seconds": 0.012, "probe_ms": 8.02, "recovered_ms": 10.11, "peak_kib": 6420, "ready_kib": 6420, "deferred": 0, "requeued": 0, "drops": 0}
+{"n": 1000, "q": 0, "retained": 1, "workers": 8, "seconds": 0.012, "probe_ms": 8.93, "recovered_ms": 9.69, "peak_kib": 6396, "ready_kib": 6384, "deferred": 0, "requeued": 0, "drops": 0}
+{"n": 1000, "q": 1, "retained": 0, "workers": 8, "seconds": 0.055, "probe_ms": 9.01, "recovered_ms": 10.09, "peak_kib": 6376, "ready_kib": 6376, "deferred": 0, "requeued": 0, "drops": 0}
+{"n": 1000, "q": 1, "retained": 1, "workers": 8, "seconds": 0.053, "probe_ms": 8.92, "recovered_ms": 9.68, "peak_kib": 6416, "ready_kib": 6380, "deferred": 0, "requeued": 0, "drops": 0}
+{"n": 1000, "q": 2, "retained": 0, "workers": 8, "seconds": 0.053, "probe_ms": 9.25, "recovered_ms": 10.15, "peak_kib": 6396, "ready_kib": 6396, "deferred": 0, "requeued": 0, "drops": 0}
+{"n": 1000, "q": 2, "retained": 1, "workers": 8, "seconds": 0.054, "probe_ms": 8.78, "recovered_ms": 9.76, "peak_kib": 6500, "ready_kib": 6452, "deferred": 0, "requeued": 0, "drops": 0}

@@ -9,9 +9,9 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 
 use super::backend::BrokerBackend;
-use super::state::TuiState;
 use super::input::{handle_key, handle_mouse, handle_paste};
 use super::render::draw_ui;
+use super::state::TuiState;
 
 pub(super) fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
@@ -36,9 +36,7 @@ pub(super) fn run_event_loop(
         };
         if last_cat_tick.elapsed() >= cat_interval {
             let size = terminal.size().unwrap_or_default();
-            state
-                .cat
-                .tick(Rect::new(0, 0, size.width, size.height));
+            state.cat.tick(Rect::new(0, 0, size.width, size.height));
             last_cat_tick = Instant::now();
             needs_redraw = true;
         }

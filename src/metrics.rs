@@ -136,7 +136,10 @@ impl MetricsCollector {
             0
         };
 
-        push_ring(&mut self.cpu_history, sys_cpu_pct.round().clamp(0.0, 100.0) as u64);
+        push_ring(
+            &mut self.cpu_history,
+            sys_cpu_pct.round().clamp(0.0, 100.0) as u64,
+        );
         push_ring(&mut self.ram_history, ram_pct.min(100));
         push_ring(&mut self.msg_rate_history, (in_ps + out_ps).round() as u64);
         push_ring(
@@ -193,7 +196,8 @@ impl MetricsCollector {
                     let cpus = std::thread::available_parallelism()
                         .map(|n| n.get() as f64)
                         .unwrap_or(1.0);
-                    proc_pct = ((d_proc as f64 / d_total as f64) * 100.0 * cpus).clamp(0.0, 100.0 * cpus);
+                    proc_pct =
+                        ((d_proc as f64 / d_total as f64) * 100.0 * cpus).clamp(0.0, 100.0 * cpus);
                 }
             }
         }
@@ -258,9 +262,17 @@ fn read_sys_ram_mb() -> (u64, u64) {
     let mut avail_kb = 0u64;
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
         } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            avail_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
         }
     }
     let used_mb = total_kb.saturating_sub(avail_kb) / 1024;
@@ -280,7 +292,11 @@ fn read_proc_rss_mb() -> u64 {
     };
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let kb = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
             return kb / 1024;
         }
     }

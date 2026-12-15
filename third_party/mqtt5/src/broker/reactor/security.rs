@@ -381,6 +381,18 @@ impl AuthSystem {
             next_generation: std::sync::atomic::AtomicU64::new(1),
         })
     }
+    pub(crate) fn from_provider(
+        provider: std::sync::Arc<ComprehensiveAuthProvider>,
+        allow_anonymous: bool,
+    ) -> std::io::Result<std::sync::Arc<Self>> {
+        let pool = AuthPool::new(provider.clone(), allow_anonymous, 2, 64)?;
+        Ok(std::sync::Arc::new(Self {
+            provider,
+            pool,
+            next_generation: std::sync::atomic::AtomicU64::new(1),
+        }))
+    }
+
     pub(crate) fn from_environment() -> std::io::Result<Option<std::sync::Arc<Self>>> {
         use std::io;
         let names = [

@@ -1,6 +1,7 @@
 mod will;
 mod ack;
 mod aliases;
+mod bridges;
 mod fanout;
 mod outgoing;
 mod expiry;

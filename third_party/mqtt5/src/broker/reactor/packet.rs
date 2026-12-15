@@ -21,7 +21,7 @@ fn handle_packet(
         return Ok(());
     }
     let v5 = client.protocol == Protocol::V5;
-    let ack_reason = if v5 && (4..=7).contains(&packet_type) {
+    let _ack_reason = if v5 && (4..=7).contains(&packet_type) {
         if header != [0x40, 0x50, 0x62, 0x70][usize::from(packet_type - 4)] {
             return reject_v5(client, 0x81, false);
         }

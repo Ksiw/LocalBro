@@ -186,10 +186,8 @@ impl CatPet {
         let col = mouse.column;
         let row = mouse.row;
         let sprite = self.sprite_rect(bounds);
-        let on_cat = col >= sprite.x
-            && col < sprite.right()
-            && row >= sprite.y
-            && row < sprite.bottom();
+        let on_cat =
+            col >= sprite.x && col < sprite.right() && row >= sprite.y && row < sprite.bottom();
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) if on_cat => {
@@ -210,9 +208,9 @@ impl CatPet {
                 return (true, true);
             }
             MouseEventKind::Up(MouseButton::Left) if self.mood == CatMood::Carried => {
-                let clicked = self.drag_origin.is_some_and(|(ox, oy)| {
-                    ox.abs_diff(col) <= 1 && oy.abs_diff(row) <= 1
-                });
+                let clicked = self
+                    .drag_origin
+                    .is_some_and(|(ox, oy)| ox.abs_diff(col) <= 1 && oy.abs_diff(row) <= 1);
                 self.drag_origin = None;
                 self.mood = CatMood::Sit;
                 self.state_ticks = 0;

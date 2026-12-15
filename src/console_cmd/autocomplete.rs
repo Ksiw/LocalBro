@@ -9,11 +9,34 @@ pub(super) const CONSOLE_COMMANDS: &[&str] = &[
 ];
 
 pub(super) const SETTING_KEYS: &[&str] = &[
-    "bind", "port", "ws", "ws_port", "wss", "wss_port", "auth", "persist", "storage_dir",
+    "bind",
+    "port",
+    "ws",
+    "ws_port",
+    "wss",
+    "wss_port",
+    "auth",
+    "persist",
+    "storage_dir",
     "max_subscriptions_per_client",
-    "tls", "tls_port", "tls_cert", "tls_key", "tls_ca", "tls_verify_peer", "tls_fail_no_peer",
-    "bridge", "bridge_tls", "bridge_ca", "bridge_host", "bridge_port", "bridge_proto",
-    "bridge_client_id", "bridge_user", "bridge_fwd", "bridge_sub", "lang",
+    "tls",
+    "tls_port",
+    "tls_cert",
+    "tls_key",
+    "tls_ca",
+    "tls_verify_peer",
+    "tls_fail_no_peer",
+    "bridge",
+    "bridge_tls",
+    "bridge_ca",
+    "bridge_host",
+    "bridge_port",
+    "bridge_proto",
+    "bridge_client_id",
+    "bridge_user",
+    "bridge_fwd",
+    "bridge_sub",
+    "lang",
 ];
 
 const USER_SUBCOMMANDS: &[&str] = &[
@@ -29,7 +52,11 @@ pub(crate) fn autocomplete_console(
     let trailing_space = input.ends_with(' ');
     let words: Vec<&str> = input.split_whitespace().collect();
     let (head_prefix, arg_prefix, candidates): (&str, &str, Vec<String>) = if words.is_empty() {
-        ("", "", CONSOLE_COMMANDS.iter().map(|s| (*s).to_string()).collect())
+        (
+            "",
+            "",
+            CONSOLE_COMMANDS.iter().map(|s| (*s).to_string()).collect(),
+        )
     } else if words.len() == 1 && !trailing_space {
         (
             "",

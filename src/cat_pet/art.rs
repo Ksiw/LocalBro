@@ -32,11 +32,7 @@ impl CatPet {
                 } else {
                     format!("{t_left}(___)    ")
                 };
-                vec![
-                    format!("    {ears}   "),
-                    format!("   ({eyes})  "),
-                    body,
-                ]
+                vec![format!("    {ears}   "), format!("   ({eyes})  "), body]
             }
             CatMood::Lick => {
                 if self.frame.is_multiple_of(2) {
