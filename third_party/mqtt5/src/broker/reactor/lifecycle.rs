@@ -1,5 +1,5 @@
 use super::*;
-use crate::broker::{config::{BrokerConfig, StorageBackend}, sys_topics::BrokerStats};
+use crate::broker::{config::BrokerConfig, sys_topics::BrokerStats};
 use tokio::sync::{broadcast, watch};
 
 #[derive(Default)]
@@ -14,6 +14,7 @@ pub(super) struct Settings {
     pub mutex: bool,
     pub qos2: bool,
     pub mqtt5: bool,
+    pub snapshot_dir: Option<std::path::PathBuf>,
 }
 
 impl Settings {
@@ -40,9 +41,6 @@ impl MioBroker {
     pub fn validate(config:&BrokerConfig) -> Result<(),String> {
         config.validate().map_err(|e|e.to_string())?;
         if config.bind_addresses.len()!=1 {return Err("Mio requires exactly one TCP listener".into());}
-        if config.storage_config.backend!=StorageBackend::Memory || config.storage_config.enable_persistence {
-            return Err("Mio requires in-memory storage with persistence disabled".into());
-        }
         if config.event_handler.is_some() {return Err("Mio does not support event handlers".into());}
         #[cfg(feature="opentelemetry")]
         if config.opentelemetry_config.is_some() {return Err("Mio does not support telemetry".into());}
@@ -72,6 +70,10 @@ impl MioBroker {
         let address=config.bind_addresses[0];
         let listener=TcpListener::bind(address).map_err(|e|format!("Mio TCP {address}: {e}"))?;
         let stats=Arc::new(BrokerStats::new());
+        let snapshot_dir = config
+            .storage_config
+            .enable_persistence
+            .then(|| config.storage_config.base_dir.clone());
         let settings=Settings {
             stats:Some(stats.clone()),
             max_clients:config.max_clients,
@@ -81,6 +83,7 @@ impl MioBroker {
             max_retained_size:config.max_retained_message_size,
             qos2: true,
             mqtt5: true,
+            snapshot_dir,
             ..Default::default()
         };
         Ok(Self {listener:Some(listener),settings:Some(settings),stats,shutdown:broadcast::channel(1).0,ready:watch::channel(false).0})
@@ -93,12 +96,21 @@ impl MioBroker {
     pub async fn run(&mut self)->io::Result<()> {
         let mut shutdown=self.shutdown.subscribe();
         let listener=self.listener.take().ok_or_else(||io::Error::other("Mio already started"))?;
-        let settings=self.settings.take().unwrap();
+        let mut settings=self.settings.take().unwrap();
+        let snapshot_dir = settings.snapshot_dir.take();
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         let ready=self.ready.clone();
         let stopping=Arc::new(AtomicBool::new(false));
         let flag=stopping.clone();
         let mut task=tokio::task::spawn_blocking(move || {
-            serve(listener,4,flag,settings,None,
+            let snapshot = snapshot_dir
+                .as_deref()
+                .map(|dir| {
+                    retained::Snapshot::open(dir)
+                        .map(|(snap, items)| (snap, items, Duration::from_secs(60)))
+                })
+                .transpose()?;
+            serve(listener,workers,flag,settings,snapshot,
                 #[cfg(feature="security-preparation")] None,
                 #[cfg(feature="security-preparation")] None,
                 |address| {
