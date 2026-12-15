@@ -79,7 +79,8 @@ impl MioBroker {
             max_subscriptions:config.max_subscriptions_per_client,
             max_retained:config.max_retained_messages,
             max_retained_size:config.max_retained_message_size,
-            qos2:true,
+            qos2: true,
+            mqtt5: true,
             ..Default::default()
         };
         Ok(Self {listener:Some(listener),settings:Some(settings),stats,shutdown:broadcast::channel(1).0,ready:watch::channel(false).0})
