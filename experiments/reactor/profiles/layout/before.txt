@@ -1,9 +1,0 @@
-Client size=744 align=8
-Word=24 Page=104
-WorkerHandle size=40 align=8
-PublishCompletion size=32 align=8
-Delivery size=72 align=8
-Work size=24 align=8
-PendingAck size=40 align=8
-outgoing::Outgoing size=32 align=8
-depth=24 notified=32 retry=33

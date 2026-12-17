@@ -58,7 +58,8 @@ impl Pipe {
         bridge: &BridgeConfig,
         inbound: bool,
         target: &MqttClient,
-        lp: &LoopPrevention,
+        seen_from_other: &LoopPrevention,
+        record_for_other: &LoopPrevention,
     ) {
         let direction = if inbound { "in" } else { "out" };
         loop {
@@ -87,9 +88,13 @@ impl Pipe {
                     ) && super::matches_filter(&m.pattern, &pkt.topic_name)
                 });
                 self.pending = Some(pkt);
-                if reversible && !lp.check_message(self.pending.as_ref().unwrap()).await {
-                    self.pending = None;
-                    continue;
+                if reversible {
+                    let pkt_ref = self.pending.as_ref().unwrap();
+                    if seen_from_other.is_loop(pkt_ref).await {
+                        self.pending = None;
+                        continue;
+                    }
+                    record_for_other.record_message(pkt_ref).await;
                 }
             }
             let pkt = self.pending.as_ref().unwrap();
@@ -119,7 +124,11 @@ async fn run_bridge(local_addr: SocketAddr, bridge: BridgeConfig, mut stop: watc
     let mut backoff = INITIAL_BACKOFF;
     let mut incoming = Pipe::new();
     let mut outgoing = Pipe::new();
-    let lp = LoopPrevention::new(
+    let lp_in = LoopPrevention::new(
+        bridge.loop_prevention_ttl,
+        bridge.loop_prevention_cache_size,
+    );
+    let lp_out = LoopPrevention::new(
         bridge.loop_prevention_ttl,
         bridge.loop_prevention_cache_size,
     );
@@ -129,14 +138,21 @@ async fn run_bridge(local_addr: SocketAddr, bridge: BridgeConfig, mut stop: watc
         incoming.attach(&remote).await;
         outgoing.attach(&local).await;
         let session = async {
-            if !setup(local_addr, &bridge, &local, &remote).await {
+            if !connect_clients(local_addr, &bridge, &local, &remote).await {
                 return;
             }
             let started = tokio::time::Instant::now();
-            tracing::info!(bridge = %bridge.name, "Bridge subscriptions active");
+            let sub_fut = async {
+                if !subscribe_clients(&bridge, &local, &remote).await {
+                    return;
+                }
+                tracing::info!(bridge = %bridge.name, "Bridge subscriptions active");
+                std::future::pending::<()>().await
+            };
             tokio::select! {
-                _ = incoming.forward(&bridge, true, &local, &lp) => (),
-                _ = outgoing.forward(&bridge, false, &remote, &lp) => (),
+                _ = sub_fut => (),
+                _ = incoming.forward(&bridge, true, &local, &lp_out, &lp_in) => (),
+                _ = outgoing.forward(&bridge, false, &remote, &lp_in, &lp_out) => (),
                 _ = wait_for_disconnect(&local, &remote) => (),
             }
             if started.elapsed() >= MAX_BACKOFF {
@@ -169,7 +185,7 @@ async fn wait_for_disconnect(local: &MqttClient, remote: &MqttClient) {
     }
 }
 
-async fn setup(
+async fn connect_clients(
     local_addr: SocketAddr,
     bridge: &BridgeConfig,
     local_client: &MqttClient,
@@ -184,7 +200,11 @@ async fn setup(
         });
     }
     let local_url = format!("mqtt://{endpoint}");
-    let mut local_opts = ConnectOptions::new(format!("localbro-bridge-local-{}", bridge.name));
+    let mut local_opts = ConnectOptions::new(format!("localbro-bridge-local-{}", bridge.name))
+        .with_clean_start(bridge.clean_start);
+    if !bridge.clean_start {
+        local_opts = local_opts.with_session_expiry_interval(u32::MAX);
+    }
     local_opts.reconnect_config.enabled = false;
     if let Some(name) = &bridge.local_username {
         local_opts = local_opts.with_credentials(
@@ -271,6 +291,14 @@ async fn setup(
     // The supervisor owns the retry queue across client replacement.
     remote_client.set_queue_on_disconnect(false).await;
     local_client.set_queue_on_disconnect(false).await;
+    true
+}
+
+async fn subscribe_clients(
+    bridge: &BridgeConfig,
+    local_client: &MqttClient,
+    remote_client: &MqttClient,
+) -> bool {
     for mapping in &bridge.topics {
         for (client, direction, enabled) in [
             (
@@ -380,7 +408,13 @@ mod tests {
         target.set_queue_on_disconnect(false).await;
         tokio::time::timeout(
             Duration::from_secs(2),
-            pipe.forward(&bridge, false, &target, &LoopPrevention::default()),
+            pipe.forward(
+                &bridge,
+                false,
+                &target,
+                &LoopPrevention::default(),
+                &LoopPrevention::default(),
+            ),
         )
         .await
         .unwrap();

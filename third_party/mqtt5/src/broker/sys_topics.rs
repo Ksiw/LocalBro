@@ -108,8 +108,13 @@ impl BrokerStats {
 
     /// Record publish message received
     pub fn publish_received(&self, bytes: usize) {
-        self.publish_received.fetch_add(1, Ordering::Relaxed);
-        self.message_received(bytes);
+        self.publish_batch_received(1, bytes);
+    }
+
+    pub(crate) fn publish_batch_received(&self, count: u64, bytes: usize) {
+        self.publish_received.fetch_add(count, Ordering::Relaxed);
+        self.messages_received.fetch_add(count, Ordering::Relaxed);
+        self.bytes_received.fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
     /// Get broker uptime in seconds

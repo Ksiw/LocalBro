@@ -83,6 +83,39 @@ impl LoopPrevention {
         true
     }
 
+    /// Checks if a message fingerprint is already present (without inserting it).
+    pub async fn is_loop(&self, packet: &PublishPacket) -> bool {
+        let fingerprint = Self::calculate_fingerprint(packet);
+        let mut cache = self.seen_messages.write().await;
+
+        if cache.len() > self.max_cache_size {
+            self.cleanup_cache(&mut cache);
+        }
+
+        if let Some((first_seen, already_warned)) = cache.get_mut(&fingerprint) {
+            if first_seen.elapsed() < self.ttl {
+                if !*already_warned {
+                    debug!("Message loop detected for topic: {}", packet.topic_name);
+                    *already_warned = true;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Records a message fingerprint for cross-direction loop detection.
+    pub async fn record_message(&self, packet: &PublishPacket) {
+        let fingerprint = Self::calculate_fingerprint(packet);
+        let mut cache = self.seen_messages.write().await;
+
+        if cache.len() > self.max_cache_size {
+            self.cleanup_cache(&mut cache);
+        }
+
+        cache.insert(fingerprint, (Instant::now(), false));
+    }
+
     /// Calculates a fingerprint for a message
     fn calculate_fingerprint(packet: &PublishPacket) -> MessageFingerprint {
         let mut hasher = Sha256::new();

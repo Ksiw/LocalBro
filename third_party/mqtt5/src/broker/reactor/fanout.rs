@@ -142,6 +142,7 @@ impl Frames {
         for frame in &mut self.wire {
             frame.clear();
         }
+        let mut sent = 0usize;
         let mut outcome = Outcome::default();
         for &(token, max_qos) in &group.members {
             let qos = delivery.qos.min(max_qos);
@@ -186,9 +187,7 @@ impl Frames {
                 outcome.record(Some(&result));
             }
             if result.is_ok() {
-                if let Some(stats) = &shared.settings.stats {
-                    stats.publish_sent(delivery.payload.len());
-                }
+                sent += 1;
             } else {
                 shared
                     .metrics
@@ -205,6 +204,11 @@ impl Frames {
                         shared,
                     );
                 }
+            }
+        }
+        if sent != 0 {
+            if let Some(stats) = &shared.settings.stats {
+                stats.publish_batch_sent(sent as u64, sent * delivery.payload.len());
             }
         }
         if let Some(c) = delivery.meta.take_completion() {

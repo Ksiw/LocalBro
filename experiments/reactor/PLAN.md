@@ -1,5 +1,7 @@
 # План развития экспериментального реактора LocalBro
 
+Сырые замеры и профили из исторических записей доступны в коммите `8de8d52`. Для выгрузки из корня проекта выполните `git archive -o /tmp/localbro-measurements.tar 8de8d52 experiments/reactor`.
+
 Ветка: `experiment/worker-reactors`. Экспериментальный бинарник находится в
 `experiments/reactor`. Основной LocalBro продолжает работать в отдельном
 рабочем дереве.

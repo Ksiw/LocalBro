@@ -1,1 +1,0 @@
-{"bind_mode":"LocalNetwork","mqtt_port":22884,"auto_start":true,"persist_retained":false,"require_auth":false,"websocket_enabled":false,"websocket_tls_enabled":false,"users":[]}

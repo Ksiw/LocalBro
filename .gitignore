@@ -9,4 +9,10 @@ __pycache__/
 *.py[cod]
 
 # Runtime retained snapshots and temporary atomic-write files
-third_party/mqtt5/mqtt_storage/retained/
+/third_party/mqtt5/mqtt_storage/
+
+# Local benchmark output
+/experiments/reactor/profiles/
+/experiments/reactor/*.jsonl
+/experiments/reactor/arm64-mio-sequence.json
+/experiments/reactor/arm64-mixed-sessions.txt

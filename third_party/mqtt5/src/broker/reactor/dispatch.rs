@@ -97,6 +97,9 @@ fn process_buffered_input(
     }
     // Keep the backing storage alive while handle_packet mutates the client.
     let mut input = std::mem::take(&mut client.input);
+    // Keep counters local until the read batch is complete. Workers share BrokerStats.
+    let mut received = 0u64;
+    let mut received_bytes = 0usize;
     let mut consumed = 0;
     let mut outcome = Ok(());
     loop {
@@ -128,7 +131,10 @@ fn process_buffered_input(
                     outcome = Err(error);
                     break;
                 }
-                if header >> 4 == 3 {if let Some(stats)=&shared.settings.stats {stats.publish_received(end);}}
+                if header >> 4 == 3 {
+                    received += 1;
+                    received_bytes += end;
+                }
                 client.received += u64::from(header & 0xf6 == 0x30);
                 consumed += end;
                 if client.close_when_flushed {
@@ -144,6 +150,11 @@ fn process_buffered_input(
                 outcome = Err(error);
                 break;
             }
+        }
+    }
+    if received != 0 {
+        if let Some(stats) = &shared.settings.stats {
+            stats.publish_batch_received(received, received_bytes);
         }
     }
     client.big_input |= input.len() >= LARGE_BUFFER;
@@ -250,6 +261,8 @@ fn dispatch(
     let mut outcome = fanout::Outcome::default();
     // Reuse the lookup for each contiguous run. No sorting: wire order and
     // completion masks must follow the original batch, even across failures.
+    let mut sent = 0u64;
+    let mut sent_bytes = 0usize;
     let mut frames = fanout::Frames::default();
     let mut batch = deliveries.drain(..);
     while let Some(first) = batch.as_slice().first() {
@@ -280,9 +293,8 @@ fn dispatch(
                 let bytes = delivery.payload.len();
                 let result = client.deliver(delivery, shared);
                 if result.is_ok() {
-                    if let Some(stats) = &shared.settings.stats {
-                        stats.publish_sent(bytes);
-                    }
+                    sent += 1;
+                    sent_bytes += bytes;
                 }
                 Some(result)
             } else {
@@ -326,6 +338,11 @@ fn dispatch(
                     shared,
                 );
             }
+        }
+    }
+    if sent != 0 {
+        if let Some(stats) = &shared.settings.stats {
+            stats.publish_batch_sent(sent, sent_bytes);
         }
     }
     for source in ready_workers.iter() {
