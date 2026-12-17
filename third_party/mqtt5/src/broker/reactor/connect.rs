@@ -9,9 +9,7 @@ fn finish_connect(
 ) -> io::Result<()> {
     #[cfg(feature = "security-preparation")]
     if will.as_mut().is_some_and(|w| !w.authorize(client, shared)) {
-        client.queue(&[0x20, 2, 0, 5])?;
-        client.close_when_flushed = true;
-        return Ok(());
+        return reject_connect(client, 5, 0x87);
     }
     let mut router = shared.router.lock().unwrap();
     #[cfg(feature = "security-preparation")]
@@ -32,9 +30,7 @@ fn finish_connect(
             });
         if active_mismatch || session_mismatch {
             drop(router);
-            client.queue(&[0x20, 2, 0, 5])?;
-            client.close_when_flushed = true;
-            return Ok(());
+            return reject_connect(client, 5, 0x87);
         }
     }
     if let Some(previous) = router.connections.get(&client_id).copied() {
@@ -154,6 +150,16 @@ fn reject_v5(client: &mut Client, reason: u8, connecting: bool) -> io::Result<()
     Ok(())
 }
 
+fn reject_connect(client: &mut Client, v3_code: u8, v5_reason: u8) -> io::Result<()> {
+    if client.protocol == Protocol::V5 {
+        reject_v5(client, v5_reason, true)
+    } else {
+        client.queue(&[0x20, 2, 0, v3_code])?;
+        client.close_when_flushed = true;
+        Ok(())
+    }
+}
+
 fn unknown_pubrec(client: &mut Client, packet_id: u16, reason: u8) -> io::Result<()> {
     if client.protocol != Protocol::V5 {
         return Err(io::ErrorKind::InvalidData.into());
@@ -227,11 +233,13 @@ fn submit_qos2_batch(
     source: usize,
     packet_id: u16,
     message: qos2::Message,
-    recipients: impl ExactSizeIterator<Item = (DeliveryTopic, ClientId, u8)>,
+    recipients: impl ExactSizeIterator<Item = (DeliveryTopic, ClientId, u8, u32)>,
     batches: &mut Batches,
 ) -> io::Result<()> {
     let completion = Arc::new(PublishCompletion::transient(source, recipients.len()));
     let payload = message.payload.clone();
+    let expiry = message.expires_at.map(remaining_expiry);
+    let props = message.props.clone();
     client.incoming_qos2.batch(
         packet_id,
         message,
@@ -241,7 +249,7 @@ fn submit_qos2_batch(
     if recipients.len() == 1 {
         // The initial count is already one. Move that receipt to the only
         // recipient instead of incrementing it and releasing the sender's share.
-        let (topic, target, qos) = recipients.into_iter().next().unwrap();
+        let (topic, target, qos, sub_id) = recipients.into_iter().next().unwrap();
         batches.push(
             target.worker,
             Delivery {
@@ -251,13 +259,13 @@ fn submit_qos2_batch(
                 payload,
                 qos,
                 retain: false,
-                meta: DeliveryMeta::new(None, 0, None, Some(completion)),
+                meta: DeliveryMeta::new(expiry, sub_id, props, Some(completion)),
             },
         );
         client.pending_pubrec.push_back(packet_id);
         return Ok(());
     }
-    for (topic, target, qos) in recipients {
+    for (topic, target, qos, sub_id) in recipients {
         let receipt = batches.receipt(target.worker, &completion);
         batches.push(
             target.worker,
@@ -268,7 +276,7 @@ fn submit_qos2_batch(
                 payload: payload.clone(),
                 qos,
                 retain: false,
-                meta: DeliveryMeta::new(None, 0, None, Some(receipt)),
+                meta: DeliveryMeta::new(expiry, sub_id, props.clone(), Some(receipt)),
             },
         );
     }
@@ -360,6 +368,8 @@ fn cached_ack_publish(
                 topic: name.clone(),
                 payload: payload.clone(),
                 retain: false,
+                props: None,
+                expires_at: None,
             };
             client
                 .incoming_qos2
@@ -388,7 +398,7 @@ fn cached_ack_publish(
                         payload: payload.clone(),
                         qos: if qos2 { sub.qos } else { sub.qos.min(1) },
                         retain: false,
-                        meta: DeliveryMeta::new(None, 0, None, end.then(|| completion.clone())),
+                        meta: DeliveryMeta::new(None, sub.sub_id, None, end.then(|| completion.clone())),
                     },
                 );
             }
@@ -425,8 +435,10 @@ fn cached_ack_publish(
             topic: name.clone(),
             payload: Payload::from(payload),
             retain: false,
+            props: None,
+            expires_at: None,
         };
-        let target = (DeliveryTopic::from(name), sub.client, sub.qos);
+        let target = (DeliveryTopic::from(name), sub.client, sub.qos, sub.sub_id);
         submit_qos2_batch(client, source, pid, message, std::iter::once(target), batches)?;
     }
     Ok(true)

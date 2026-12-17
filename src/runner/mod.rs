@@ -1,6 +1,4 @@
-mod engine;
-pub(crate) use engine::use_mio;
-use engine::Engine;
+use mqtt5::broker::reactor::MioBroker;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
@@ -10,7 +8,6 @@ use std::time::Duration;
 
 use mqtt5::broker::config::BrokerConfig;
 use mqtt5::broker::sys_topics::BrokerStats;
-use mqtt5::broker::MqttBroker;
 
 use crate::config::{build_mqtt5_config, StandaloneBrokerConfig};
 use crate::daemon_ctl::{spawn_unix_control_server, DaemonSharedState};
@@ -22,33 +19,14 @@ const MAX_LOG_LINES: usize = 300;
 async fn open_broker(
     config: BrokerConfig,
     text: &ConsoleText,
-    mut warn: impl FnMut(String) + Send,
-) -> Result<Engine, String> {
-    if use_mio()? {
-        return mqtt5::broker::reactor::MioBroker::bind(config).map(|b| Engine::Mio(Box::new(b)));
-    }
-    let mut fatal = Vec::new();
-    let result = MqttBroker::with_config_reporting_bind_failures(
-        config,
-        |transport, address, error, prevents_startup| {
-            let endpoint = format!("{transport} {address}");
-            let context = message(&text.bind_failed, &endpoint);
-            let detail = format!("{context}: {}", text.io_error(error));
-            if prevents_startup {
-                fatal.push(detail);
-            } else {
-                warn(detail);
-            }
-        },
-    )
-    .await;
-    result.map(|b| Engine::Tokio(Box::new(b))).map_err(|error| {
-        let reason = text.mqtt_error(&error);
-        if fatal.is_empty() {
-            message(&text.broker_start_failed, reason)
-        } else {
-            message(&text.broker_start_failed, &fatal.join("\n"))
+    _warn: impl FnMut(String) + Send,
+) -> Result<MioBroker, String> {
+    MioBroker::bind(config).map_err(|err| match err {
+        mqtt5::broker::reactor::BindError::Io { addr, source } => {
+            let reason = text.io_error(&source);
+            message(&text.bind_failed, &format!("{addr}: {reason}"))
         }
+        mqtt5::broker::reactor::BindError::Config(msg) => message(&text.broker_start_failed, &msg),
     })
 }
 
@@ -172,9 +150,7 @@ impl BrokerController {
             .clone();
         let (mut broker, shutdown_tx, mut ready_rx, stats) = self.runtime.block_on(async {
             let broker = open_broker(config, &text, |warning| self.push_log(warning)).await?;
-            let shutdown_tx = broker
-                .shutdown_sender()
-                .ok_or_else(|| text.shutdown_unavailable.clone())?;
+            let shutdown_tx = broker.shutdown_sender();
             let ready_rx = broker.ready_receiver();
             let stats = broker.stats();
             Ok::<_, String>((broker, shutdown_tx, ready_rx, stats))
@@ -221,7 +197,7 @@ impl BrokerController {
                         let lang = language.read().unwrap_or_else(|error| error.into_inner());
                         message(
                             &lang.console_text.broker_failed,
-                            lang.console_text.mqtt_error(&err),
+                            lang.console_text.io_error(&err),
                         )
                     };
                     if let Ok(mut e) = last_error.lock() {
@@ -380,9 +356,7 @@ pub fn run_headless(
         .map_err(|error| message(&text.runtime_failed, text.io_error(&error)))?;
     runtime.block_on(async move {
         let mut broker = open_broker(config, text, |warning| log::warn!("{warning}")).await?;
-        let shutdown_tx = broker
-            .shutdown_sender()
-            .ok_or_else(|| text.shutdown_unavailable.clone())?;
+        let shutdown_tx = broker.shutdown_sender();
         let mut ready_rx = broker.ready_receiver();
         let stop_task = tokio::spawn(async move {
             wait_for_stop(managed).await;
@@ -395,7 +369,7 @@ pub fn run_headless(
         });
         let result = broker.run().await;
         stop_task.abort();
-        result.map_err(|error| message(&text.broker_failed, text.mqtt_error(&error)))?;
+        result.map_err(|error| message(&text.broker_failed, text.io_error(&error)))?;
         Ok::<(), Box<dyn Error>>(())
     })
 }

@@ -12,13 +12,16 @@ fn handle_packet(
     if !client.connected && packet_type != 1 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if header == 0x30 && cached_qos0(client, id, body, shared, batches)? {
-        return Ok(());
-    }
-    if matches!(header, 0x32 | 0x34)
-        && cached_ack_publish(client, id, header, body, shared, batches)?
-    {
-        return Ok(());
+    // The route cache contains ordinary subscriptions only.
+    if packet_type == 3 && !shared.has_shared_subs.load(Ordering::Acquire) {
+        let handled = match header {
+            0x30 => cached_qos0(client, id, body, shared, batches)?,
+            0x32 | 0x34 => cached_ack_publish(client, id, header, body, shared, batches)?,
+            _ => false,
+        };
+        if handled {
+            return Ok(());
+        }
     }
     let v5 = client.protocol == Protocol::V5;
     let _ack_reason = if v5 && (4..=7).contains(&packet_type) {
@@ -53,13 +56,6 @@ fn handle_packet(
             }
             let mut pos = 10;
             if client.protocol == Protocol::V5 {
-                if flags & 0xc0 != 0 {
-                    return reject_v5(client, 0x83, true);
-                }
-                #[cfg(feature = "security-preparation")]
-                if shared.auth.is_some() {
-                    return reject_v5(client, 0x83, true);
-                }
                 client.v5_receive_maximum = match v5_connect_properties(body, &mut pos) {
                     Ok((maximum, alias_maximum, expiry, max_packet_size)) => {
                         client.session_expiry = expiry;
@@ -154,8 +150,7 @@ fn handle_packet(
                     .is_err()
                 {
                     client.auth_pending = None;
-                    client.queue(&[0x20, 2, 0, 3])?;
-                    client.close_when_flushed = true;
+                    reject_connect(client, 3, 0x88)?;
                 }
                 return Ok(());
             }

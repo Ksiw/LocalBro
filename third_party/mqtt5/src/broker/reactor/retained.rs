@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(serde::Deserialize)]
 struct LegacyRetained {
@@ -51,6 +51,7 @@ fn load_legacy_json(dir: &Path, out: &mut HashMap<String, RetainedMessage>) {
 }
 
 const MAGIC: &[u8; 8] = b"LBRETAIN";
+const MAGIC_V2: &[u8; 8] = b"LBRETAI2";
 const MAX_SNAPSHOT: usize = 256 * 1024 * 1024;
 
 fn crc32(data: &[u8]) -> u32 {
@@ -79,19 +80,52 @@ fn take<'a>(data: &'a [u8], pos: &mut usize, len: usize) -> io::Result<&'a [u8]>
     *pos = end;
     Ok(result)
 }
+fn read_u64(data: &[u8], pos: &mut usize) -> io::Result<u64> {
+    let b = take(data, pos, 8)?;
+    Ok(u64::from_le_bytes(b.try_into().unwrap()))
+}
 fn put_u32(out: &mut Vec<u8>, n: usize) -> io::Result<()> {
     out.extend_from_slice(&u32::try_from(n).map_err(|_| bad())?.to_le_bytes());
     Ok(())
 }
+fn put_u64(out: &mut Vec<u8>, n: u64) {
+    out.extend_from_slice(&n.to_le_bytes());
+}
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64
+}
 fn encode(entries: &HashMap<String, RetainedMessage>) -> io::Result<Vec<u8>> {
-    let mut out = MAGIC.to_vec();
-    put_u32(&mut out, entries.len())?;
-    for (topic, msg) in entries {
+    let now_inst = Instant::now();
+    let now_ms = now_unix_ms();
+    let live: Vec<_> = entries
+        .iter()
+        .filter(|(_, msg)| msg.expires_at.is_none_or(|exp| exp > now_inst))
+        .collect();
+    let mut out = MAGIC_V2.to_vec();
+    put_u32(&mut out, live.len())?;
+    for (topic, msg) in live {
+        let exp_ms = match msg.expires_at {
+            Some(exp) => {
+                let rem = exp.saturating_duration_since(now_inst).as_millis();
+                now_ms.saturating_add(rem.min(u128::from(u64::MAX)) as u64).max(1)
+            }
+            None => 0,
+        };
+        let props_len = msg.props.as_ref().map_or(0, |p| p.len());
         put_u32(&mut out, topic.len())?;
         put_u32(&mut out, msg.payload.len())?;
         out.push(msg.qos);
+        put_u64(&mut out, exp_ms);
+        put_u32(&mut out, props_len)?;
         out.extend_from_slice(topic.as_bytes());
         out.extend_from_slice(&msg.payload);
+        if let Some(props) = &msg.props {
+            out.extend_from_slice(props);
+        }
         if out.len() > MAX_SNAPSHOT - 4 {
             return Err(io::Error::other("retained snapshot exceeds size limit"));
         }
@@ -110,22 +144,44 @@ fn decode(data: &[u8]) -> io::Result<HashMap<String, RetainedMessage>> {
     }
     let data = &data[..end];
     let mut pos = 0;
-    if take(data, &mut pos, 8)? != MAGIC {
+    let magic = take(data, &mut pos, 8)?;
+    let is_v2 = if magic == MAGIC_V2 {
+        true
+    } else if magic == MAGIC {
+        false
+    } else {
         return Err(bad());
-    }
+    };
     let count = read_u32(data, &mut pos)?;
     if count > data.len() / 10 {
         return Err(bad());
     }
+    let now_inst = Instant::now();
+    let now_ms = now_unix_ms();
     let mut result = HashMap::new();
     for _ in 0..count {
         let topic_len = read_u32(data, &mut pos)?;
         let payload_len = read_u32(data, &mut pos)?;
         let qos = take(data, &mut pos, 1)?[0];
+        let (expires_at, props_len) = if is_v2 {
+            let exp_ms = read_u64(data, &mut pos)?;
+            let plen = read_u32(data, &mut pos)?;
+            let exp = if exp_ms == 0 {
+                None
+            } else if exp_ms <= now_ms {
+                Some(None) // marker for expired
+            } else {
+                Some(Some(now_inst + Duration::from_millis(exp_ms - now_ms)))
+            };
+            (exp, plen)
+        } else {
+            (None, 0)
+        };
         if topic_len == 0
             || topic_len > u16::MAX as usize
             || payload_len == 0
             || payload_len > MAX_INPUT_BUFFER
+            || props_len > MAX_INPUT_BUFFER
             || qos > 2
         {
             return Err(bad());
@@ -135,14 +191,24 @@ fn decode(data: &[u8]) -> io::Result<HashMap<String, RetainedMessage>> {
             return Err(bad());
         }
         let payload = Arc::from(take(data, &mut pos, payload_len)?);
+        let props = if props_len > 0 {
+            Some(Arc::from(take(data, &mut pos, props_len)?))
+        } else {
+            None
+        };
+        if let Some(None) = expires_at {
+            // Expired entry: skip inserting, but we already consumed its bytes.
+            continue;
+        }
+        let expires_at = expires_at.flatten();
         if result
             .insert(
                 topic.to_owned(),
                 RetainedMessage {
                     payload,
                     qos,
-                    expires_at: None,
-                    props: None,
+                    expires_at,
+                    props,
                 },
             )
             .is_some()
@@ -265,6 +331,48 @@ mod tests {
         assert_eq!(decoded["a/b"].qos, 1);
         data[12] ^= 1;
         assert!(decode(&data).is_err());
+    }
+
+    #[test]
+    fn restart_preserves_properties_and_discards_expired_records() {
+        let dir = std::env::temp_dir().join(format!("mio-expiry-{}", std::process::id()));
+        let (writer, _) = Snapshot::open(&dir).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let entries = HashMap::from([("t".to_owned(), RetainedMessage {
+            payload: Arc::from(&b"x"[..]),
+            qos: 2,
+            expires_at: Some(deadline),
+            props: Some(Arc::from([1, 1])),
+        })]);
+        writer.write(&entries).unwrap();
+        drop(writer);
+        let (reader, restored) = Snapshot::open(&dir).unwrap();
+        assert_eq!(restored["t"].props.as_deref(), Some(&[1, 1][..]));
+        let actual = restored["t"].expires_at.unwrap();
+        assert!(actual.max(deadline).duration_since(actual.min(deadline)) < Duration::from_millis(100));
+        drop(reader);
+
+        // Simulate a restart after expiry without sleeping or adjusting the clock.
+        let mut data = encode(&entries).unwrap();
+        data.truncate(data.len() - 4);
+        data[21..29].copy_from_slice(&1u64.to_le_bytes());
+        data.extend_from_slice(&crc32(&data).to_le_bytes());
+        fs::write(dir.join("retained.bin"), data).unwrap();
+        assert!(Snapshot::open(&dir).unwrap().1.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_binary_snapshot_remains_readable() {
+        let mut data = MAGIC.to_vec();
+        for n in [1, 1, 1] {
+            put_u32(&mut data, n).unwrap();
+        }
+        data.extend([1, b't', b'x']);
+        data.extend_from_slice(&crc32(&data).to_le_bytes());
+        let restored = decode(&data).unwrap();
+        assert_eq!(restored["t"].payload.as_ref(), b"x");
+        assert!(restored["t"].expires_at.is_none() && restored["t"].props.is_none());
     }
 
     #[test]

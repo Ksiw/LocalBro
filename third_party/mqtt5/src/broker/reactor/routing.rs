@@ -1,6 +1,6 @@
 struct Batches {
     yield_after_frame: bool,
-    qos2_targets: Vec<(DeliveryTopic, ClientId, u8)>,
+    qos2_targets: Vec<(DeliveryTopic, ClientId, u8, u32)>,
     extra: Vec<usize>,
     spare: Vec<Delivery>,
     queues: Vec<Vec<Delivery>>,
@@ -79,7 +79,7 @@ impl Batches {
                 payload: payload.clone(),
                 qos: 1,
                 retain: false,
-                meta: DeliveryMeta::new(None, 0, None, completion),
+                meta: DeliveryMeta::new(None, sub.sub_id, None, completion),
             },
         );
         Ok(())
@@ -202,6 +202,7 @@ fn route_to_subscriber(
                     io::Error::new(io::ErrorKind::NotFound, "persistent session missing")
                 })?;
             session.enqueue(StoredMessage {
+                sub_id: sub.sub_id,
                 qos: qos.min(sub.qos),
                 topic: Arc::clone(topic),
                 payload: payload.clone(),
@@ -221,7 +222,7 @@ fn route_to_subscriber(
             return Ok(());
         }
     }
-    let expiry = expires_at.map(|exp| exp.saturating_duration_since(Instant::now()).as_secs() as u32);
+    let expiry = expires_at.map(remaining_expiry);
     schedule_delivery(
         sub, topic, payload, qos, retain, expiry, props, batches, shared, completion,
     )
@@ -246,6 +247,12 @@ fn register_qos2(
 
 /// Route opt-in QoS 2 deliveries. Transient recipients report completion from
 /// their worker; persistent session queues are updated while holding router.
+fn remaining_expiry(deadline: Instant) -> u32 {
+    let left = deadline.saturating_duration_since(Instant::now());
+    // A fresh one-second lifetime must not immediately become zero.
+    (left.as_secs() + u64::from(left.subsec_nanos() != 0)).min(u64::from(u32::MAX)) as u32
+}
+
 fn route_qos2_release(
     incoming: &mut qos2::Incoming<Qos2Target>,
     router: &mut RouterState,
@@ -275,12 +282,13 @@ fn route_qos2_release(
             let result = match router.sessions.get_mut(session_id.as_ref()) {
                 Some(session) if session.generation == target.session_generation => session
                     .enqueue(StoredMessage {
+                        sub_id: target.sub_id,
                         qos: target.qos,
                         topic: topic.clone(),
                         payload: payload.clone(),
-                        retain: false,
-                        expires_at: None,
-                        props: None,
+                        retain: message.retain && target.retain_as_published,
+                        expires_at: message.expires_at,
+                        props: message.props.clone(),
                     }),
                 _ => Ok(()),
             };
@@ -299,8 +307,13 @@ fn route_qos2_release(
                 topic: (&topic).into(),
                 payload: payload.clone(),
                 qos: target.qos,
-                retain: false,
-                meta: DeliveryMeta::new(None, 0, None, Some(completion.clone())),
+                retain: message.retain && target.retain_as_published,
+                meta: DeliveryMeta::new(
+                    message.expires_at.map(remaining_expiry),
+                    target.sub_id,
+                    message.props.clone(),
+                    Some(completion.clone()),
+                ),
             };
             match shared.workers[client.worker].enqueue(vec![delivery], &shared.metrics) {
                 Ok(()) => {

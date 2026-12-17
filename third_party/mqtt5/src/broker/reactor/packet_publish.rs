@@ -75,6 +75,8 @@ fn handle_publish(
                     topic: Arc::from(topic),
                     payload: Payload::from(&body[pos..]),
                     retain: header & 1 != 0,
+                    props: props.clone(),
+                    expires_at,
                 };
                 if client.pending_pubrec.len() >= MAX_PENDING_DELIVERIES {
                     return Err(io::Error::new(
@@ -98,10 +100,11 @@ fn handle_publish(
                     if let Some(routes) = shared
                         .routes
                         .as_ref()
-                        .filter(|_| !active)
+                        .filter(|_| !active && !shared.has_shared_subs.load(Ordering::Acquire))
                     {
                         let mut recipients = std::mem::take(&mut batches.qos2_targets);
                         let clean = routes.visit_inner(topic, false, Some(&mut client.last_route), |name, sub, _| {
+                            if sub.no_local && sub.client == id { return Ok(()); }
                             #[cfg(feature = "security-preparation")]
                             if shared.auth.as_ref().is_some_and(|auth| {
                                 !auth.authorize_subscribe(sub.principal.as_deref(), topic)
@@ -111,12 +114,12 @@ fn handle_publish(
                             if recipients.len() >= MAX_PENDING_DELIVERIES {
                                 return Err(io::ErrorKind::OutOfMemory.into());
                             }
-                            recipients.push((name.into(), sub.client, sub.qos));
+                            recipients.push((name.into(), sub.client, sub.qos, sub.sub_id));
                             Ok(())
                         })?;
                         // Conservative upper bound, before committing any recipient.
                         if clean
-                            && recipients.iter().all(|(_, target, _)| {
+                            && recipients.iter().all(|(_, target, _, _)| {
                                 batches.size(target.worker) + recipients.len()
                                     <= MAX_BATCH_DELIVERIES
                             })
@@ -154,6 +157,7 @@ fn handle_publish(
                         &mut router,
                         topic,
                         |_, _, sub| {
+                            if sub.no_local && sub.client == id { return Ok(()); }
                             #[cfg(feature = "security-preparation")]
                             if shared.auth.as_ref().is_some_and(|auth| {
                                 !auth.authorize_subscribe(sub.principal.as_deref(), topic)
@@ -170,6 +174,31 @@ fn handle_publish(
                             Ok(())
                         },
                     )?;
+                    if !router.shared_subs.is_empty() {
+                        for ((_, filter), group) in &mut router.shared_subs {
+                            if !group.subs.is_empty() && matches_filter(filter, topic) {
+                                let idx = group.next % group.subs.len();
+                                group.next = group.next.wrapping_add(1);
+                                let sub = &group.subs[idx];
+                                if sub.no_local && sub.client == id {
+                                    continue;
+                                }
+                                #[cfg(feature = "security-preparation")]
+                                if shared.auth.as_ref().is_some_and(|auth| {
+                                    !auth.authorize_subscribe(sub.principal.as_deref(), topic)
+                                }) {
+                                    continue;
+                                }
+                                if matching.len() >= MAX_PENDING_DELIVERIES {
+                                    return Err(io::Error::new(
+                                        io::ErrorKind::OutOfMemory,
+                                        "QoS 2 recipient limit",
+                                    ));
+                                }
+                                matching.push(sub.clone());
+                            }
+                        }
+                    }
                 }
                 let targets: HashSet<_> = matching
                     .into_iter()
@@ -185,6 +214,8 @@ fn handle_publish(
                                 session_generation,
                                 transient: None,
                                 qos: sub.qos,
+                                retain_as_published: sub.retain_as_published,
+                                sub_id: sub.sub_id,
                             })
                         } else {
                             Ok(Qos2Target {
@@ -192,6 +223,8 @@ fn handle_publish(
                                 session_generation: 0,
                                 transient: Some(sub.client),
                                 qos: sub.qos,
+                                retain_as_published: sub.retain_as_published,
+                                sub_id: sub.sub_id,
                             })
                         }
                     })
@@ -285,7 +318,7 @@ fn handle_publish(
             let unrestricted = true;
             let payload = Payload::from(&body[pos..]);
             let retain = (header & 1) != 0;
-            let fast = if !shared.has_shared_subs.load(Ordering::Relaxed)
+            let fast = if props.is_none() && expiry.is_none() && !shared.has_shared_subs.load(Ordering::Relaxed)
                 && matches!((header & 1, &shared.routes), (0, Some(_)))
             {
                 let routes = shared.routes.as_ref().unwrap();
@@ -294,10 +327,7 @@ fn handle_publish(
                 let result = routes.visit_inner(topic, false, Some(&mut last), |name, sub, count| {
                     if sub.no_local && sub.client == id {
                         skipped_local += 1;
-                        if let Some(c) = completion.as_ref() {
-                            let c: &Arc<PublishCompletion> = c;
-                            c.outstanding.fetch_sub(1, Ordering::Relaxed);
-                        }
+                        // Only scheduled deliveries acquire a completion share.
                         return Ok(());
                     }
                     if let Some(packet_id) = packet_id {

@@ -363,7 +363,7 @@ impl AuthPool {
 
 #[cfg(test)]
 #[path = "security_tests.rs"]
-mod tests;
+mod pool_tests;
 
 pub(crate) struct AuthSystem {
     pub(crate) provider: std::sync::Arc<ComprehensiveAuthProvider>,

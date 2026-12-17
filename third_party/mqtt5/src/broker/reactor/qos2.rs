@@ -9,19 +9,31 @@ use std::hash::Hash;
 use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Message {
     pub topic: Arc<str>,
     pub payload: super::Payload,
     pub retain: bool,
+    pub props: Option<Arc<[u8]>>,
+    pub expires_at: Option<Instant>,
 }
 
 impl Message {
+    fn same_publish(&self, other: &Self) -> bool {
+        self.topic == other.topic
+            && self.retain == other.retain
+            && self.props == other.props
+            && self.expires_at.is_some() == other.expires_at.is_some()
+            && self.payload == other.payload
+    }
+
     fn size(&self) -> usize {
         self.topic
             .len()
             .saturating_add(self.payload.len())
+            .saturating_add(self.props.as_ref().map_or(0, |p| p.len()))
             .saturating_add(9)
     }
 }
@@ -192,7 +204,9 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
             return Err(io::ErrorKind::InvalidData.into());
         }
         if let Some(entry) = self.entries.get(&id) {
-            if !dup || entry.message != message {
+            // A retransmit has a newly calculated Instant. Keep the original
+            // deadline and never extend it on DUP.
+            if !dup || !entry.message.same_publish(&message) {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             return Ok(PublishResult::Duplicate);

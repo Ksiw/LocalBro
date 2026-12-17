@@ -1,48 +1,92 @@
 //! Minimal WebSocket (RFC 6455) framing and handshake for MQTT over WS/WSS.
+use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io;
 
 const GUID: &str = "258EAFA5-E914-4714-95CA-C5AB0DC85B11";
 
+#[derive(Default)]
 pub(super) struct WsState {
+    in_fragment: bool,
     pub(super) handshake_done: bool,
     pub(super) raw_in: Vec<u8>,
     pub(super) framed_end: usize,
 }
 
-impl Default for WsState {
-    fn default() -> Self {
-        Self {
-            handshake_done: false,
-            raw_in: Vec::new(),
-            framed_end: 0,
-        }
-    }
-}
-
 pub(super) fn try_handshake(raw: &mut Vec<u8>) -> io::Result<Option<Vec<u8>>> {
     let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         if raw.len() > 8192 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "ws header too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "ws header too large",
+            ));
         }
         return Ok(None);
     };
+    if end > 8192 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ws header too large",
+        ));
+    }
     let head = std::str::from_utf8(&raw[..end])
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ws header"))?;
     let mut lines = head.split("\r\n");
     let req = lines.next().unwrap_or("");
-    if !req.starts_with("GET /mqtt ") && !req.starts_with("GET /mqtt?") {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "ws path must be /mqtt"));
+    let target = req
+        .strip_prefix("GET ")
+        .and_then(|r| r.strip_suffix(" HTTP/1.1"));
+    if !target.is_some_and(|t| !t.contains(' ') && (t == "/mqtt" || t.starts_with("/mqtt?"))) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ws path must be /mqtt",
+        ));
     }
     let mut key = None;
+    let mut host = false;
+    let mut has_upgrade = false;
+    let mut has_connection_upgrade = false;
+    let mut version_ok = false;
+    let mut protocol_ok = false;
     for line in lines {
         if let Some((name, val)) = line.split_once(':') {
-            if name.trim().eq_ignore_ascii_case("sec-websocket-key") {
-                key = Some(val.trim());
+            let name = name.trim();
+            let val = val.trim();
+            if name.eq_ignore_ascii_case("sec-websocket-key") {
+                if key.replace(val).is_some()
+                    || val.len() != 24
+                    || !STANDARD.decode(val).is_ok_and(|bytes| bytes.len() == 16)
+                {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            } else if name.eq_ignore_ascii_case("host") {
+                if host || val.is_empty() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                host = true;
+            } else if name.eq_ignore_ascii_case("upgrade") {
+                has_upgrade = val.eq_ignore_ascii_case("websocket");
+            } else if name.eq_ignore_ascii_case("connection") {
+                has_connection_upgrade = val
+                    .split(',')
+                    .any(|t| t.trim().eq_ignore_ascii_case("upgrade"));
+            } else if name.eq_ignore_ascii_case("sec-websocket-version") {
+                version_ok = val == "13";
+            } else if name.eq_ignore_ascii_case("sec-websocket-protocol") {
+                protocol_ok |= val.split(',').any(|p| p.trim() == "mqtt");
             }
         }
     }
+    if !host || !has_upgrade || !has_connection_upgrade || !version_ok || !protocol_ok {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid ws upgrade headers",
+        ));
+    }
     let Some(key) = key else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "missing Sec-WebSocket-Key"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing Sec-WebSocket-Key",
+        ));
     };
     let accept = accept_key(key);
     raw.drain(..end + 4);
@@ -52,67 +96,109 @@ pub(super) fn try_handshake(raw: &mut Vec<u8>) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(resp.into_bytes()))
 }
 
-pub(super) fn decode_frames(raw: &mut Vec<u8>, out_mqtt: &mut Vec<u8>, pong_out: &mut Vec<u8>) -> io::Result<bool> {
-    let mut closed = false;
-    loop {
-        if raw.len() < 2 {
-            break;
-        }
-        let b0 = raw[0];
-        let b1 = raw[1];
-        let opcode = b0 & 0x0f;
-        let masked = (b1 & 0x80) != 0;
-        let mut len = u64::from(b1 & 0x7f);
-        let mut pos = 2usize;
-        if len == 126 {
-            if raw.len() < pos + 2 {
+impl WsState {
+    pub(super) fn decode_frames(
+        &mut self,
+        out_mqtt: &mut Vec<u8>,
+        pong_out: &mut Vec<u8>,
+    ) -> io::Result<bool> {
+        let mut closed = false;
+        let mut cursor = 0usize;
+        let raw = &mut self.raw_in;
+        loop {
+            let rem = &raw[cursor..];
+            if rem.len() < 2 {
                 break;
             }
-            len = u64::from(u16::from_be_bytes([raw[pos], raw[pos + 1]]));
-            pos += 2;
-        } else if len == 127 {
-            if raw.len() < pos + 8 {
+            let b0 = rem[0];
+            let b1 = rem[1];
+            let fin = (b0 & 0x80) != 0;
+            let opcode = b0 & 0x0f;
+            let masked = (b1 & 0x80) != 0;
+            if !masked || b0 & 0x70 != 0 || (opcode >= 8 && (!fin || b1 & 0x7f > 125)) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let mut len = u64::from(b1 & 0x7f);
+            let mut pos = 2usize;
+            if len == 126 {
+                if rem.len() < pos + 2 {
+                    break;
+                }
+                len = u64::from(u16::from_be_bytes([rem[pos], rem[pos + 1]]));
+                if len < 126 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                pos += 2;
+            } else if len == 127 {
+                if rem.len() < pos + 8 {
+                    break;
+                }
+                len = u64::from_be_bytes(rem[pos..pos + 8].try_into().unwrap());
+                if len <= 65535 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                pos += 8;
+            }
+            let mask = if masked {
+                if rem.len() < pos + 4 {
+                    break;
+                }
+                let m = [rem[pos], rem[pos + 1], rem[pos + 2], rem[pos + 3]];
+                pos += 4;
+                Some(m)
+            } else {
+                None
+            };
+            let payload_len = usize::try_from(len)
+                .ok()
+                .filter(|&n| {
+                    n <= 16 * 1024 * 1024 && out_mqtt.len().saturating_add(n) <= 16 * 1024 * 1024
+                })
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "ws frame too large"))?;
+            if rem.len() < pos + payload_len {
                 break;
             }
-            len = u64::from_be_bytes(raw[pos..pos + 8].try_into().unwrap());
-            pos += 8;
-        }
-        let mask = if masked {
-            if raw.len() < pos + 4 {
-                break;
+            let mut payload = rem[pos..pos + payload_len].to_vec();
+            if let Some(m) = mask {
+                for (i, byte) in payload.iter_mut().enumerate() {
+                    *byte ^= m[i & 3];
+                }
             }
-            let m = [raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]];
-            pos += 4;
-            Some(m)
-        } else {
-            None
-        };
-        let payload_len = usize::try_from(len)
-            .ok()
-            .filter(|&n| n <= 16 * 1024 * 1024 && out_mqtt.len().saturating_add(n) <= 16 * 1024 * 1024)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "ws frame too large"))?;
-        if raw.len() < pos + payload_len {
-            break;
-        }
-        let mut payload = raw[pos..pos + payload_len].to_vec();
-        if let Some(m) = mask {
-            for (i, byte) in payload.iter_mut().enumerate() {
-                *byte ^= m[i & 3];
+            cursor += pos + payload_len;
+            match opcode {
+                0x0 => {
+                    if !self.in_fragment {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    out_mqtt.extend_from_slice(&payload);
+                    self.in_fragment = !fin;
+                }
+                0x2 => {
+                    if self.in_fragment {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    out_mqtt.extend_from_slice(&payload);
+                    self.in_fragment = !fin;
+                }
+                0x8 => {
+                    closed = true;
+                    break;
+                }
+                0x9 => encode_frame(0x8a, &payload, pong_out),
+                0xA => {}
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unsupported ws opcode",
+                    ))
+                }
             }
         }
-        raw.drain(..pos + payload_len);
-        match opcode {
-            0x0 | 0x2 => out_mqtt.extend_from_slice(&payload),
-            0x8 => {
-                closed = true;
-                break;
-            }
-            0x9 => encode_frame(0x8a, &payload, pong_out),
-            0xA => {}
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported ws opcode")),
+        if cursor > 0 {
+            raw.drain(..cursor);
         }
+        Ok(closed)
     }
-    Ok(closed)
 }
 
 pub(super) fn encode_frame(first_byte: u8, payload: &[u8], out: &mut Vec<u8>) {
@@ -135,7 +221,7 @@ fn accept_key(key: &str) -> String {
     input.extend_from_slice(key.as_bytes());
     input.extend_from_slice(GUID.as_bytes());
     let digest = sha1(&input);
-    base64_encode(&digest)
+    STANDARD.encode(digest)
 }
 
 fn sha1(data: &[u8]) -> [u8; 20] {
@@ -146,7 +232,13 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         msg.push(0);
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
-    let mut h = [0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut h = [
+        0x67452301u32,
+        0xEFCDAB89,
+        0x98BADCFE,
+        0x10325476,
+        0xC3D2E1F0,
+    ];
     for chunk in msg.chunks_exact(64) {
         let mut w = [0u32; 80];
         for i in 0..16 {
@@ -188,33 +280,42 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-fn base64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
-    for chunk in data.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
-        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn require_mqtt_subprotocol() {
+        let mut raw = b"GET /mqtt HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n".to_vec();
+        assert!(try_handshake(&mut raw).is_err());
+    }
+
+    #[test]
+    fn fragmented_across_reads_with_ping() {
+        let mut ws = WsState::default();
+        let (mut out, mut pong) = (vec![], vec![]);
+        for b in [
+            2, 129, 0, 0, 0, 0, 192, 137, 128, 0, 0, 0, 0, 128, 129, 0, 0, 0, 0, 0,
+        ] {
+            ws.raw_in.push(b);
+            assert!(!ws.decode_frames(&mut out, &mut pong).unwrap());
+        }
+        assert_eq!(out, [192, 0]);
+        assert_eq!(pong, [138, 0]);
+        ws.raw_in.extend([128, 128, 0, 0, 0, 0]);
+        assert!(ws.decode_frames(&mut out, &mut pong).is_err());
+    }
+
+    #[test]
     fn rfc6455_handshake_and_masked_frame() {
-        let mut raw = b"GET /mqtt HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".to_vec();
+        let mut raw = b"GET /mqtt HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n".to_vec();
         let resp = try_handshake(&mut raw).unwrap().unwrap();
         let text = std::str::from_utf8(&resp).unwrap();
         assert!(text.contains("101 Switching Protocols"));
-        assert_eq!(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "dQk1TMbjrN71afjkj0l6G300d/Y=");
+        assert_eq!(
+            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "dQk1TMbjrN71afjkj0l6G300d/Y="
+        );
 
         // Masked binary frame with payload "hi"
         let mask = [0x11u8, 0x22, 0x33, 0x44];
@@ -224,7 +325,11 @@ mod tests {
         frame.push(b'i' ^ mask[1]);
         let mut mqtt = Vec::new();
         let mut pong = Vec::new();
-        assert!(!decode_frames(&mut frame, &mut mqtt, &mut pong).unwrap());
+        let mut ws = WsState {
+            raw_in: frame,
+            ..Default::default()
+        };
+        assert!(!ws.decode_frames(&mut mqtt, &mut pong).unwrap());
         assert_eq!(mqtt, b"hi");
     }
 }

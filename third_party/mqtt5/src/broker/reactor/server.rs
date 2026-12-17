@@ -1,8 +1,15 @@
-pub fn run_experiment(address: SocketAddr, count: usize, directory: Option<(&std::path::Path,Duration)>, stopping:Arc<AtomicBool>) -> io::Result<()> {
-    let snapshot = if let Some((directory,interval)) = directory {
+pub fn run_experiment(
+    address: SocketAddr,
+    count: usize,
+    directory: Option<(&std::path::Path, Duration)>,
+    stopping: Arc<AtomicBool>,
+) -> io::Result<()> {
+    let snapshot = if let Some((directory, interval)) = directory {
         let (snapshot, entries) = retained::Snapshot::open(directory)?;
-        Some((snapshot,entries,interval))
-    } else {None};
+        Some((snapshot, entries, interval))
+    } else {
+        None
+    };
     #[cfg(feature = "security-preparation")]
     let auth = security::AuthSystem::from_environment()?;
     #[cfg(not(feature = "security-preparation"))]
@@ -41,26 +48,78 @@ pub fn run_experiment(address: SocketAddr, count: usize, directory: Option<(&std
         ));
     }
     let settings = Settings {
-        qos2: std::env::var_os("LOCALBRO_EXPERIMENTAL_QOS2_INBOUND").is_some_and(|v|v=="1"),
-        mqtt5: std::env::var_os("LOCALBRO_EXPERIMENTAL_MQTT5").is_some_and(|v|v=="1"),
-        mutex: std::env::var_os("LOCALBRO_ROUTER_MUTEX").is_some_and(|v|v=="1"),
+        detect_ws: true,
+        qos2: std::env::var_os("LOCALBRO_EXPERIMENTAL_QOS2_INBOUND").is_some_and(|v| v == "1"),
+        mqtt5: std::env::var_os("LOCALBRO_EXPERIMENTAL_MQTT5").is_some_and(|v| v == "1"),
+        mutex: std::env::var_os("LOCALBRO_ROUTER_MUTEX").is_some_and(|v| v == "1"),
         ..Default::default()
     };
-    serve(TcpListener::bind(address)?,count,stopping,settings,snapshot,
-        #[cfg(feature="security-preparation")] auth,
-        #[cfg(feature="security-preparation")] tls_listener,
-        |address|eprintln!("Experimental MQTT 3.1.1 reactor on {address}, {count} workers"))
+    #[cfg(feature = "security-preparation")]
+    let tls_address = tls_listener.as_ref().map(|(socket, _)| socket.local_addr()).transpose()?;
+    serve(
+        TcpListener::bind(address)?,
+        count,
+        stopping,
+        settings,
+        snapshot,
+        #[cfg(feature = "security-preparation")]
+        auth,
+        #[cfg(feature = "security-preparation")]
+        tls_listener,
+        |address| {
+            eprintln!("Experimental MQTT 3.1.1 reactor on {address}, {count} workers");
+            #[cfg(feature = "security-preparation")]
+            if let Some(tls) = tls_address {
+                eprintln!("Experimental TLS listener on {tls}; ready");
+            }
+        },
+    )
 }
 
-type SnapshotInput = (retained::Snapshot,HashMap<String,RetainedMessage>,Duration);
+type SnapshotInput = (
+    retained::Snapshot,
+    HashMap<String, RetainedMessage>,
+    Duration,
+);
 
-fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:Settings, snapshot:Option<SnapshotInput>,
-    #[cfg(feature="security-preparation")] auth:Option<Arc<security::AuthSystem>>,
-    #[cfg(feature="security-preparation")] tls_listener:Option<(TcpListener,Arc<rustls::ServerConfig>)>,
-    ready:impl FnOnce(SocketAddr)) -> io::Result<()> {
-    if count==0 {return Err(io::ErrorKind::InvalidInput.into());}
-    listener.set_nonblocking(true)?;
-    let address=listener.local_addr()?;
+fn serve(
+    listener: TcpListener,
+    count: usize,
+    stopping: Arc<AtomicBool>,
+    mut settings: Settings,
+    snapshot: Option<SnapshotInput>,
+    #[cfg(feature = "security-preparation")] auth: Option<Arc<security::AuthSystem>>,
+    #[cfg(feature = "security-preparation")] tls_listener: Option<(
+        TcpListener,
+        Arc<rustls::ServerConfig>,
+    )>,
+    ready: impl FnOnce(SocketAddr),
+) -> io::Result<()> {
+    if count == 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    use transport::TransportMode;
+    let address = listener.local_addr()?;
+    let mut listeners = vec![(listener, TransportMode::Plain)];
+    if let Some(ws) = settings.ws_listener.take() {
+        listeners.push((ws, TransportMode::WebSocket));
+    }
+    #[cfg(feature = "security-preparation")]
+    if let Some((tls, config)) = tls_listener {
+        if let Some(wss) = settings.wss_listener.take() {
+            listeners.push((wss, TransportMode::SecureWebSocket(config.clone())));
+        }
+        listeners.push((tls, TransportMode::Tls(config)));
+    }
+    if settings.wss_listener.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "WSS requires TLS",
+        ));
+    }
+    for (listener, _) in &listeners {
+        listener.set_nonblocking(true)?;
+    }
     let mut polls = Vec::with_capacity(count);
     let mut receivers = Vec::with_capacity(count);
     let mut workers = Vec::with_capacity(count);
@@ -100,53 +159,23 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
     let mut result = Ok(());
     for (index, (poll, receiver)) in polls.into_iter().zip(receivers).enumerate() {
         let shared = Arc::clone(&shared);
-        match thread::Builder::new().name(format!("mqtt-mio-{index}"))
-            .spawn(move || worker(index, poll, receiver, shared)) {
+        match thread::Builder::new()
+            .name(format!("mqtt-mio-{index}"))
+            .spawn(move || worker(index, poll, receiver, shared))
+        {
             Ok(handle) => worker_threads.push(handle),
-            Err(error) => {result = Err(error); stopping.store(true,Ordering::Release); break;}
+            Err(error) => {
+                result = Err(error);
+                stopping.store(true, Ordering::Release);
+                break;
+            }
         }
     }
-    let snapshot_thread = snapshot.map(|(snapshot, interval)| snapshot.run(Arc::clone(&shared), interval));
-    if result.is_ok() {ready(address);}
-    #[cfg(feature = "security-preparation")]
-    let tls_thread = tls_listener
-        .map(|(listener, config)| -> io::Result<_> {
-            let address = listener.local_addr()?;
-            if shared.auth.is_some() {
-                eprintln!("Experimental TLS listener on {address}; experimental authentication and ACL enabled");
-            } else {
-                eprintln!("Experimental TLS listener on {address}; anonymous, no authentication or ACL");
-            }
-            let shared = Arc::clone(&shared);
-            let stopping = Arc::clone(&stopping);
-            Ok(thread::spawn(move || {
-                let mut next_worker = 0usize;
-                while !stopping.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            if stream.set_nonblocking(true).is_err()
-                                || stream.set_nodelay(true).is_err()
-                            {
-                                continue;
-                            }
-                            let target = &shared.workers[next_worker % shared.workers.len()];
-                            next_worker = next_worker.wrapping_add(1);
-                            target.hand_off(
-                                stream,
-                                transport::TransportMode::Tls(Arc::clone(&config)),
-                                &stopping,
-                            );
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(10))
-                        }
-                        Err(error) => eprintln!("TLS accept: {error}"),
-                    }
-                }
-            }))
-        })
-        .transpose()?;
-    let ws_listener = shared.settings.ws_listener.as_ref().and_then(|l| l.try_clone().ok());
+    let snapshot_thread =
+        snapshot.map(|(snapshot, interval)| snapshot.run(Arc::clone(&shared), interval));
+    if result.is_ok() {
+        ready(address);
+    }
     let mut next_worker = 0usize;
     let mut last_sys = Instant::now();
     while !stopping.load(Ordering::Relaxed) {
@@ -154,36 +183,34 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
             publish_sys_topics(&shared);
             last_sys = Instant::now();
         }
-        if let Some(ws_l) = &ws_listener {
-            while let Ok((stream, _)) = ws_l.accept() {
-                if stream.set_nonblocking(true).is_ok() && stream.set_nodelay(true).is_ok() {
-                    let target = &shared.workers[next_worker % count];
-                    next_worker = next_worker.wrapping_add(1);
-                    target.hand_off(stream, transport::TransportMode::Plain, &stopping);
-                }
-            }
-        }
         if worker_threads.iter().any(thread::JoinHandle::is_finished) {
-            result=Err(io::Error::other("Mio worker exited"));
-            stopping.store(true,Ordering::Release);
+            result = Err(io::Error::other("Mio worker exited"));
+            stopping.store(true, Ordering::Release);
             break;
         }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                if stream.set_nonblocking(true).is_err() || stream.set_nodelay(true).is_err() {continue;}
-                let target = &shared.workers[next_worker % count];
-                next_worker = next_worker.wrapping_add(1);
-                target.hand_off(stream, transport::TransportMode::Plain, &stopping);
+        // A busy listener must not starve other transports or shutdown.
+        let mut accepted = false;
+        for (socket, mode) in &listeners {
+            match socket.accept() {
+                Ok((stream, _)) => {
+                    accepted = true;
+                    if stream.set_nonblocking(true).is_err() || stream.set_nodelay(true).is_err() {
+                        continue;
+                    }
+                    shared.workers[next_worker % count].hand_off(stream, mode.clone(), &stopping);
+                    next_worker = next_worker.wrapping_add(1);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => eprintln!("Mio accept: {e}"),
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(10))
-            }
-            Err(error) => eprintln!("accept: {error}"),
         }
-    }
-    #[cfg(feature = "security-preparation")]
-    if let Some(tls_thread) = tls_thread {
-        let _ = tls_thread.join();
+        if !accepted {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
     for worker in &shared.workers {
         if worker.sender.send(Work::Shutdown).is_ok() {
@@ -193,12 +220,14 @@ fn serve(listener:TcpListener, count:usize, stopping:Arc<AtomicBool>, settings:S
     for worker in worker_threads {
         match worker.join() {
             Ok(Ok(())) => (),
-            Ok(Err(e)) => result=Err(e),
-            Err(_) => result=Err(io::Error::other("Mio worker panicked")),
+            Ok(Err(e)) => result = Err(e),
+            Err(_) => result = Err(io::Error::other("Mio worker panicked")),
         }
     }
     shared.metrics.report();
-    if let Some(stats)=&shared.settings.stats {stats.clients_connected.store(0, Ordering::Relaxed);}
+    if let Some(stats) = &shared.settings.stats {
+        stats.clients_connected.store(0, Ordering::Relaxed);
+    }
     if let Some((stop, handle)) = snapshot_thread {
         let _ = stop.send(());
         handle
@@ -214,11 +243,26 @@ fn publish_sys_topics(shared: &Shared) {
         return;
     };
     let entries = [
-        ("$SYS/broker/version", format!("mqtt5-mio/{}", env!("CARGO_PKG_VERSION"))),
-        ("$SYS/broker/uptime", format!("{} seconds", stats.uptime_seconds())),
-        ("$SYS/broker/clients/connected", stats.clients_connected.load(Ordering::Relaxed).to_string()),
-        ("$SYS/broker/messages/received", stats.messages_received.load(Ordering::Relaxed).to_string()),
-        ("$SYS/broker/messages/sent", stats.messages_sent.load(Ordering::Relaxed).to_string()),
+        (
+            "$SYS/broker/version",
+            format!("mqtt5-mio/{}", env!("CARGO_PKG_VERSION")),
+        ),
+        (
+            "$SYS/broker/uptime",
+            format!("{} seconds", stats.uptime_seconds()),
+        ),
+        (
+            "$SYS/broker/clients/connected",
+            stats.clients_connected.load(Ordering::Relaxed).to_string(),
+        ),
+        (
+            "$SYS/broker/messages/received",
+            stats.messages_received.load(Ordering::Relaxed).to_string(),
+        ),
+        (
+            "$SYS/broker/messages/sent",
+            stats.messages_sent.load(Ordering::Relaxed).to_string(),
+        ),
     ];
     let mut router = shared.router.lock().unwrap();
     for (topic, value) in entries {
@@ -233,4 +277,3 @@ fn publish_sys_topics(shared: &Shared) {
         );
     }
 }
-

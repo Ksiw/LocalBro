@@ -78,7 +78,7 @@ fn broker_user_password_hashing_acl_and_genkey() {
         .expect("render password file");
     assert!(pw_file.contains("sensor1:$argon2"));
 
-    let acl = render_acl_file(&[u], false, &BrokerBridgeSettings::default());
+    let acl = render_acl_file(&[u], false);
     assert!(acl.contains("user sensor1 topic # permission read"));
     assert!(!acl.contains("permission readwrite"));
 
@@ -89,7 +89,7 @@ fn broker_user_password_hashing_acl_and_genkey() {
         ..Default::default()
     };
     u2.set_password("pw").expect("hash");
-    let acl2 = render_acl_file(&[u2], false, &BrokerBridgeSettings::default());
+    let acl2 = render_acl_file(&[u2], false);
     assert!(acl2.contains("user admin topic # permission readwrite"));
 }
 
@@ -132,6 +132,8 @@ fn build_mqtt5_config_with_ws_tls_auth_and_bridge() {
             port: 1883,
             proto: BrokerBridgeProto::Mqtt5,
             client_id: "bridge-1".into(),
+            forward_topic: "sensors/#".into(),
+            subscription_topic: "commands/#".into(),
             ..Default::default()
         },
         ..Default::default()
@@ -159,6 +161,17 @@ fn build_mqtt5_config_with_ws_tls_auth_and_bridge() {
     assert_eq!(built.max_retained_messages, 4096);
     assert_eq!(built.max_retained_message_size, 64 * 1024);
     assert_eq!(built.bridges.len(), 1);
+    let local = built.bridges[0].local_username.as_deref().unwrap();
+    let secret = built.bridges[0].local_password.as_deref().unwrap();
+    let passwords = std::fs::read_to_string(dir.join("passwords.txt")).unwrap();
+    assert!(passwords.contains(&format!("{local}:$argon2")));
+    assert!(!passwords.contains(secret));
+    let acl = std::fs::read_to_string(dir.join("acl.txt")).unwrap();
+    assert!(!acl.contains("user bridge-1 "));
+    assert!(acl.contains(&format!("assign {local} {local}")));
+    assert!(acl.contains(&format!("role {local} topic sensors/# permission read")));
+    assert!(acl.contains(&format!("role {local} topic commands/# permission write")));
+    assert!(!acl.contains(&format!("role {local} topic # ")));
     assert!(dir.join("passwords.txt").exists());
     assert!(dir.join("acl.txt").exists());
 

@@ -29,7 +29,7 @@ pub(super) struct Group {
 }
 
 pub(super) fn plan(name: &Arc<str>, subs: &[Subscription]) -> Box<[Arc<Group>]> {
-    if subs.len() < 9 {
+    if subs.len() < 9 || subs.iter().any(|sub| sub.sub_id != 0) {
         return Box::default();
     }
     let mut groups = HashMap::new();

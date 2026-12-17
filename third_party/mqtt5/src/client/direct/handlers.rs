@@ -67,6 +67,18 @@ pub(super) async fn handle_publish_with_ack(
         publish.payload = decoded;
     }
 
+    #[cfg(feature = "reactor")]
+    let bridge_slot = if let Some(sink) = callback_manager.bridge_sink.get() {
+        // Never acknowledge a packet that has no space in the bridge queue.
+        // Bound the wait in case both ends are waiting for acknowledgements.
+        Some(tokio::time::timeout(std::time::Duration::from_secs(30), sink.reserve())
+            .await
+            .map_err(|_| MqttError::ConnectionError("bridge queue stalled".into()))?
+            .map_err(|_| MqttError::ConnectionError("bridge stopped".into()))?)
+    } else {
+        None
+    };
+
     match publish.qos {
         crate::QoS::AtMostOnce => {}
         crate::QoS::AtLeastOnce => {
@@ -147,6 +159,11 @@ pub(super) async fn handle_publish_with_ack(
     }
 
     publish.stream_id = flow_id.map(|f| f.raw());
+    #[cfg(feature = "reactor")]
+    if let Some(slot) = bridge_slot {
+        slot.send(publish);
+        return Ok(());
+    }
     let _ = callback_manager.dispatch(&publish);
 
     Ok(())

@@ -33,9 +33,7 @@ pub fn check_standalone_config(
 }
 
 pub fn check_tls_config(config: &BrokerConfig, text: &ConsoleText) -> Result<(), String> {
-    if crate::runner::use_mio()? {
-        return mqtt5::broker::reactor::MioBroker::validate(config);
-    }
+    mqtt5::broker::reactor::MioBroker::validate(config)?;
     if let Some(tls) = &config.tls_config {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -66,12 +64,16 @@ fn build_config(
     let acl_path = runtime_dir.join("acl.txt");
     let allow_anonymous = !settings.require_auth && settings.users.iter().all(|user| !user.enabled);
 
+    let mut bridge = broker_bridge_config(&settings.bridge);
     let mut auth = if allow_anonymous {
         AuthConfig::new().with_allow_anonymous(true)
     } else {
-        let passwords = render_password_file(&settings.users, text)?;
+        let mut passwords = render_password_file(&settings.users, text)?;
+        let mut acl = render_acl_file(&settings.users, !settings.require_auth);
+        if let Some(bridge) = &mut bridge {
+            provision_local_bridge(bridge, &mut passwords, &mut acl, text)?;
+        }
         if write_files {
-            let acl = render_acl_file(&settings.users, !settings.require_auth, &settings.bridge);
             super::files::write_private_file(&password_path, passwords.as_bytes())
                 .map_err(|e| text.file_error(&text.file_write_failed, &password_path, &e))?;
             super::files::write_private_file(&acl_path, acl.as_bytes())
@@ -87,6 +89,7 @@ fn build_config(
     let mut config = BrokerConfig {
         bind_addresses: vec![bind_address(&settings.bind_mode, settings.mqtt_port)],
         auth_config: auth,
+        max_clients: 1_000_000,
         max_packet_size: 1024 * 1024,
         max_subscriptions_per_client: settings.max_subscriptions_per_client,
         max_retained_messages: 4096,
@@ -141,7 +144,7 @@ fn build_config(
         }
     }
 
-    if let Some(bridge) = broker_bridge_config(&settings.bridge) {
+    if let Some(bridge) = bridge {
         config.bridges.push(bridge);
     }
 
@@ -157,6 +160,40 @@ fn bind_address(mode: &BrokerBindMode, port: u16) -> SocketAddr {
         BrokerBindMode::LocalNetwork => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     };
     SocketAddr::new(ip, port)
+}
+
+// Never grant local rights to a user just because their name matches a
+// remote client ID. Only the hash of the per-start secret reaches disk.
+fn provision_local_bridge(
+    bridge: &mut BridgeConfig,
+    passwords: &mut String,
+    acl: &mut String,
+    text: &ConsoleText,
+) -> Result<(), String> {
+    let name = format!("localbro_{}", super::generate_device_key());
+    let secret = super::generate_device_key();
+    for mapping in &bridge.topics {
+        if mapping.pattern.chars().any(char::is_whitespace) {
+            return Err("Bridge filter cannot contain whitespace in the ACL file".into());
+        }
+        let permission = match mapping.direction {
+            BridgeDirection::In => "write",
+            BridgeDirection::Out => "read",
+            BridgeDirection::Both => "readwrite",
+        };
+        // Role grants combine when inbound and outbound filters overlap.
+        acl.push_str(&format!(
+            "\nrole {name} topic {} permission {permission}",
+            mapping.pattern
+        ));
+    }
+    acl.push_str(&format!("\nassign {name} {name}"));
+    let hash = mqtt5::broker::auth::PasswordAuthProvider::hash_password(&secret)
+        .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?;
+    passwords.push_str(&format!("{name}:{hash}\n"));
+    bridge.local_username = Some(name);
+    bridge.local_password = Some(secret);
+    Ok(())
 }
 
 fn broker_bridge_config(bridge: &BrokerBridgeSettings) -> Option<BridgeConfig> {

@@ -1332,6 +1332,7 @@ fn start_auth_broker_with_qos2(directory: &std::path::Path, qos2: bool) -> (Brok
     let mut child = Command::new(env!("CARGO_BIN_EXE_localbro-reactor-experiment"))
         .args(["127.0.0.1:0", "2"])
         .env("LOCALBRO_EXPERIMENTAL_AUTH", "1")
+        .env("LOCALBRO_EXPERIMENTAL_MQTT5", "1")
         .env("LOCALBRO_AUTH_PASSWORDS", directory.join("passwords.txt"))
         .env("LOCALBRO_AUTH_ACL", directory.join("acl.txt"))
         .env_remove("LOCALBRO_AUTH_ALLOW_ANONYMOUS")
@@ -1401,6 +1402,23 @@ fn auth_acl_pipeline_and_session_owner_are_fail_closed() {
     .unwrap();
     std::fs::write(directory.join("acl.txt"), "user alice topic allowed/# permission readwrite\nuser bob topic allowed/# permission readwrite\n").unwrap();
     let (broker, addr) = start_auth_broker(&directory);
+
+    for (password, success) in [("bad", false), ("alice-pass", true)] {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut bytes = auth_connect_packet("v5-auth", true, "alice", password);
+        bytes[8] = 5;
+        bytes.insert(12, 0);
+        bytes[1] += 1;
+        bytes.extend_from_slice(b"\x32\x0f\0\x09allowed/a\0\x01\0x");
+        stream.write_all(&bytes).unwrap();
+        if success {
+            assert_eq!(receive(&mut stream), b"\x20\x08\0\0\x05\x24\x01\x22\0\x10");
+            assert_eq!(receive(&mut stream), b"\x40\x02\0\x01");
+        } else {
+            assert_eq!(receive(&mut stream), b"\x20\x03\0\x87\0");
+        }
+    }
 
     let mut denied_will = TcpStream::connect(addr).unwrap();
     denied_will.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -1813,6 +1831,10 @@ fn auth_acl_changes_take_effect_after_restart() {
 }
 
 fn connect_v5(addr: SocketAddr, name: &str) -> TcpStream {
+    connect_v5_with_qos2(addr, name, false)
+}
+
+fn connect_v5_with_qos2(addr: SocketAddr, name: &str, qos2: bool) -> TcpStream {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1823,7 +1845,11 @@ fn connect_v5(addr: SocketAddr, name: &str) -> TcpStream {
     let mut packet = vec![0x10, body.len() as u8];
     packet.extend_from_slice(&body);
     stream.write_all(&packet).unwrap();
-    assert_eq!(receive(&mut stream), b"\x20\x08\0\0\x05\x24\x01\x22\0\x10");
+    if qos2 {
+        assert_eq!(receive(&mut stream), b"\x20\x06\0\0\x03\x22\0\x10");
+    } else {
+        assert_eq!(receive(&mut stream), b"\x20\x08\0\0\x05\x24\x01\x22\0\x10");
+    }
     stream
 }
 
@@ -3112,6 +3138,41 @@ fn v5_subscribe_identifier() {
 }
 
 #[test]
+fn v5_qos2_properties_dup_and_shared_after_cache_hit() {
+    let (_broker, addr) = start_broker_with_all_options(2, None, 1, true, true);
+    let mut sub = connect_v5_with_qos2(addr, "regular", true);
+    let mut publisher = connect_v5_with_qos2(addr, "sender", true);
+    sub.write_all(b"\x82\x0b\0\x01\x02\x0b\x07\0\x03s/a\0").unwrap();
+    assert_eq!(receive(&mut sub), b"\x90\x04\0\x01\0\0");
+    for id in [1, 2] {
+        publisher.write_all(&[0x34,9,0,3,b's',b'/',b'a',0,id,0,b'x']).unwrap();
+        assert_eq!(receive(&mut publisher), [0x50,2,0,id]);
+        assert_eq!(receive(&mut sub), b"\x30\x09\0\x03s/a\x02\x0b\x07x");
+        publisher.write_all(&[0x62,2,0,id]).unwrap();
+        assert_eq!(receive(&mut publisher), [0x70,2,0,id]);
+    }
+    let mut packet = *b"\x34\x10\0\x03s/a\0\x03\x07\x02\0\0\0\x3c\x01\x01y";
+    publisher.write_all(&packet).unwrap();
+    assert_eq!(receive(&mut publisher), [0x50,2,0,3]);
+    packet[0] |= 8;
+    publisher.write_all(&packet).unwrap();
+    assert_eq!(receive(&mut publisher), [0x50,2,0,3]);
+    assert_eq!(receive(&mut sub), b"\x30\x10\0\x03s/a\x09\x02\0\0\0\x3c\x0b\x07\x01\x01y");
+    publisher.write_all(&[0x62,2,0,3]).unwrap();
+    assert_eq!(receive(&mut publisher), [0x70,2,0,3]);
+
+    let mut group = connect_v5_with_qos2(addr, "group", true);
+    group.write_all(b"\x82\x12\0\x01\0\0\x0c$share/g/s/a\0").unwrap();
+    assert_eq!(receive(&mut group), b"\x90\x04\0\x01\0\0");
+    publisher.write_all(b"\x34\x09\0\x03s/a\0\x04\0z").unwrap();
+    assert_eq!(receive(&mut publisher), [0x50,2,0,4]);
+    assert_eq!(receive(&mut sub), b"\x30\x09\0\x03s/a\x02\x0b\x07z");
+    assert_eq!(receive(&mut group), b"\x30\x07\0\x03s/a\0z");
+    publisher.write_all(&[0x62,2,0,4]).unwrap();
+    assert_eq!(receive(&mut publisher), [0x70,2,0,4]);
+}
+
+#[test]
 fn v5_shared_subscriptions() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
     let mut s1 = connect_v5(addr, "v5-sh-1");
@@ -3172,7 +3233,7 @@ fn ws_connect_pub_sub_on_mqtt_path() {
     let mut ws = TcpStream::connect(addr).unwrap();
     ws.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     ws.write_all(
-        b"GET /mqtt HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        b"GET /mqtt HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n",
     )
     .unwrap();
     let mut buf = [0u8; 512];
@@ -3180,17 +3241,65 @@ fn ws_connect_pub_sub_on_mqtt_path() {
     let resp = std::str::from_utf8(&buf[..n]).unwrap();
     assert!(resp.starts_with("HTTP/1.1 101 Switching Protocols"));
 
-    // Send masked MQTT 3.1.1 CONNECT ("ws1")
-    let connect = b"\x10\x0f\0\x04MQTT\x04\x02\0\x3c\0\x03ws1";
-    let mask = [0x12u8, 0x34, 0x56, 0x78];
-    let mut frame = vec![0x82, 0x80 | (connect.len() as u8)];
-    frame.extend_from_slice(&mask);
-    for (i, &b) in connect.iter().enumerate() {
-        frame.push(b ^ mask[i & 3]);
+    fn masked(ws: &mut TcpStream, opcode: u8, data: &[u8]) {
+        let mask = [0x12, 0x34, 0x56, 0x78];
+        let mut frame = vec![opcode, 0x80 | data.len() as u8];
+        frame.extend(mask);
+        frame.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
+        ws.write_all(&frame).unwrap();
     }
-    ws.write_all(&frame).unwrap();
 
-    // Expect unmasked WS binary frame containing CONNACK (0x20 0x02 0x00 0x00)
-    let n = ws.read(&mut buf).unwrap();
-    assert_eq!(&buf[..n], b"\x82\x04\x20\x02\x00\x00");
+    // PONG is a barrier: the first half has already entered the MQTT parser.
+    let connect = b"\x10\x0f\0\x04MQTT\x04\x02\0\x3c\0\x03ws1";
+    masked(&mut ws, 0x82, &connect[..8]);
+    masked(&mut ws, 0x89, b"x");
+    ws.read_exact(&mut buf[..3]).unwrap();
+    assert_eq!(&buf[..3], b"\x8a\x01x");
+    masked(&mut ws, 0x82, &connect[8..]);
+    ws.read_exact(&mut buf[..6]).unwrap();
+    assert_eq!(&buf[..6], b"\x82\x04\x20\x02\x00\x00");
+    for _ in 0..2 {
+        masked(&mut ws, 0x82, b"\xc0\0");
+        ws.read_exact(&mut buf[..4]).unwrap();
+        assert_eq!(&buf[..4], b"\x82\x02\xd0\0");
+    }
+}
+
+#[test]
+fn v5_no_local_after_remote_recipient_preserves_ack_order() {
+    let (_broker, addr) = start_broker_with_all_options(2, None, 1, true, true);
+    let mut remote = v5_session(addr, "remote", true, None, false, true);
+    let mut sender = v5_session(addr, "sender", true, None, false, true);
+    remote.write_all(b"\x82\x09\0\x01\0\0\x03a/b\x01").unwrap();
+    assert_eq!(receive(&mut remote), [144, 4, 0, 1, 0, 1]);
+    sender.write_all(b"\x82\x09\0\x01\0\0\x03a/b\x05").unwrap();
+    assert_eq!(receive(&mut sender), [144, 4, 0, 1, 0, 1]);
+    for (id, header) in [(1, 0x32), (2, 0x34), (3, 0x35)] {
+        sender.write_all(&make_publish(header, b"a/b", id, &[0, id as u8])).unwrap();
+        assert_eq!(receive(&mut sender), [if id == 1 {64} else {80}, 2, 0, id as u8]);
+        if id != 1 {
+            sender.write_all(&[98, 2, 0, id as u8]).unwrap();
+            assert_eq!(receive(&mut sender), [112, 2, 0, id as u8]);
+        }
+        let frame = receive(&mut remote);
+        assert_eq!(frame[0], 0x32);
+        assert_eq!(frame.last(), Some(&(id as u8)));
+        remote.write_all(&[64, 2, frame[7], frame[8]]).unwrap();
+        sender.write_all(&[192, 0]).unwrap();
+        assert_eq!(receive(&mut sender), [208, 0]);
+    }
+}
+
+#[test]
+fn v5_live_properties_survive_warm_route() {
+    let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
+    let mut sub = connect_v5(addr, "recipient");
+    let mut sender = connect_v5(addr, "sender");
+    sub.write_all(b"\x82\x09\0\x01\0\0\x03a/b\0").unwrap();
+    assert_eq!(receive(&mut sub), [144, 4, 0, 1, 0, 0]);
+    for _ in 0..2 {
+        let msg = b"\x30\x0d\0\x03a/b\x06\x03\0\x03txtx";
+        sender.write_all(msg).unwrap();
+        assert_eq!(receive(&mut sub), msg);
+    }
 }

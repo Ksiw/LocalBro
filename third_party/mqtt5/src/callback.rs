@@ -77,6 +77,9 @@ enum DispatchCallbacks {
 
 /// Manages message callbacks for topic subscriptions
 pub struct CallbackManager {
+    // Dedicated bridge readers apply backpressure before acknowledging input.
+    #[cfg(feature = "reactor")]
+    pub(crate) bridge_sink: OnceLock<tokio::sync::mpsc::Sender<PublishPacket>>,
     /// Callbacks indexed by topic filter for exact matches
     exact_callbacks: Arc<Mutex<HashMap<String, Vec<CallbackEntry>>>>,
     /// Callbacks for wildcard subscriptions
@@ -99,6 +102,8 @@ impl CallbackManager {
             wildcard_callbacks: Arc::new(Mutex::new(Vec::new())),
             callback_registry: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
+            #[cfg(feature = "reactor")]
+            bridge_sink: OnceLock::new(),
             dispatch_pool: OnceLock::new(),
             dropped_dispatches: AtomicU64::new(0),
         }

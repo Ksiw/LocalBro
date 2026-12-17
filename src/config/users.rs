@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{BrokerBridgeSettings, BrokerUser};
+use super::BrokerUser;
 use crate::i18n::{message, ConsoleText};
 
 pub fn render_password_file(users: &[BrokerUser], text: &ConsoleText) -> Result<String, String> {
@@ -139,18 +139,8 @@ pub(super) fn upsert_user(users: &mut Vec<BrokerUser>, user: BrokerUser) {
     }
 }
 
-pub fn render_acl_file(
-    users: &[BrokerUser],
-    allow_anonymous: bool,
-    bridge: &BrokerBridgeSettings,
-) -> String {
+pub fn render_acl_file(users: &[BrokerUser], allow_anonymous: bool) -> String {
     let mut rules = Vec::new();
-    if bridge.enabled && !bridge.client_id.trim().is_empty() {
-        rules.push(format!(
-            "user {} topic # permission readwrite",
-            acl_username(bridge.client_id.trim())
-        ));
-    }
     for user in users.iter().filter(|u| u.enabled) {
         let username = user.username.trim();
         if username.is_empty() {

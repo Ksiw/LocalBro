@@ -407,8 +407,7 @@ fn full_worker_retries_wills_in_order_without_repeating_accepted_batches() {
             payload: Payload::from(&b"hello"[..]),
             qos: 2,
             retain: false,
-            v5: None,
-            completion: None,
+            meta: DeliveryMeta::new(None, 0, None, None),
             ack_index: 0,
         }]
     };

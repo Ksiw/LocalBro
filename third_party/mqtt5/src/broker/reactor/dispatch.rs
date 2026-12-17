@@ -57,12 +57,7 @@ fn close_client(id: ClientId, client: &mut Client, poll: &Poll, shared: &Shared)
 #[cold]
 #[inline(never)]
 fn ws_process_input(client: &mut Client) -> io::Result<bool> {
-    if client.ws.is_none() {
-        client.ws = Some(Box::new(ws::WsState::default()));
-    }
-    let ws_state = client.ws.as_mut().unwrap();
-    ws_state.raw_in.extend_from_slice(&client.input);
-    client.input.clear();
+    let Some(ws_state) = client.ws.as_mut() else { return Ok(false); };
     if !ws_state.handshake_done {
         if let Some(resp) = ws::try_handshake(&mut ws_state.raw_in)? {
             client.output.extend_from_slice(&resp);
@@ -73,9 +68,12 @@ fn ws_process_input(client: &mut Client) -> io::Result<bool> {
         }
     }
     let mut pong = Vec::new();
-    let closed = ws::decode_frames(&mut ws_state.raw_in, &mut client.input, &mut pong)?;
+    let closed = ws_state.decode_frames(&mut client.input, &mut pong)?;
     if !pong.is_empty() {
-        client.output.extend_from_slice(&pong);
+        // PONG is already a WS frame. Seal earlier MQTT output first.
+        client.ws_frame_output();
+        client.queue(&pong)?;
+        if let Some(ws) = &mut client.ws { ws.framed_end = client.output.len(); }
     }
     if closed {
         return Err(io::ErrorKind::ConnectionAborted.into());
@@ -94,10 +92,8 @@ fn process_buffered_input(
     batches.active = Default::default();
     batches.required = Default::default();
     let mut wake_workers = masks::Workers::default();
-    if client.ws.is_some() || (!client.connected && client.input.starts_with(b"GET ")) {
-        if ws_process_input(client)? {
-            return Ok(());
-        }
+    if client.ws.is_some() && ws_process_input(client)? {
+        return Ok(());
     }
     // Keep the backing storage alive while handle_packet mutates the client.
     let mut input = std::mem::take(&mut client.input);

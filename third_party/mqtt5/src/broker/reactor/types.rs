@@ -24,6 +24,7 @@ struct Subscription {
 
 #[derive(Clone)]
 struct StoredMessage {
+    sub_id: u32,
     qos: u8,
     topic: Arc<str>,
     payload: Payload,
@@ -34,7 +35,7 @@ struct StoredMessage {
 
 impl StoredMessage {
     fn size(&self) -> usize {
-        9 + self.topic.len() + self.payload.len()
+        9 + self.topic.len() + self.payload.len() + self.props.as_ref().map_or(0, |p| p.len())
     }
 }
 
@@ -44,6 +45,8 @@ struct Qos2Target {
     session_generation: u64,
     transient: Option<ClientId>,
     qos: u8,
+    retain_as_published: bool,
+    sub_id: u32,
 }
 
 struct Session {

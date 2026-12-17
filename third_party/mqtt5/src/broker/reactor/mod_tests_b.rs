@@ -1,7 +1,9 @@
 use super::*;
 #[cfg(test)]
 mod tests {
+    use super::tests_a::test_client;
     use super::*;
+    #[test]
     fn payload_roundtrip_at_inline_boundary() {
         for n in [0, 1, 7, 13, 14, 15, 16, 1024] {
             let bytes: Vec<_> = (0..n).map(|i| i as u8).collect();
@@ -22,8 +24,7 @@ mod tests {
             payload: Payload::from(&b"x"[..]),
             qos,
             retain: false,
-            v5: None,
-            completion,
+            meta: DeliveryMeta::new(None, 0, None, completion),
         };
         batches.push(64, delivery(0, None));
         batches.push(0, delivery(0, None));
@@ -126,7 +127,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(WORK_QUEUE_CAPACITY);
         let shared = Shared {
             has_shared_subs: AtomicBool::new(false),
-            settings:Settings::default(),
+            settings: Settings::default(),
             routes: Some(routes::Routes::default()),
             router: Mutex::new(RouterState::default()),
             workers: vec![WorkerHandle {
@@ -271,7 +272,19 @@ fn hot_layout() {
             println!("{} size={} align={}", stringify!($ty), std::mem::size_of::<$ty>(), std::mem::align_of::<$ty>());
         )+};
     }
-    layout!(Client, WorkerHandle, PublishCompletion, Delivery, Work, PendingAck, outgoing::Outgoing);
-    println!("depth={} notified={} retry={}", std::mem::offset_of!(WorkerHandle, depth),
-        std::mem::offset_of!(WorkerHandle, notified), std::mem::offset_of!(WorkerHandle, retry_qos2));
+    layout!(
+        Client,
+        WorkerHandle,
+        PublishCompletion,
+        Delivery,
+        Work,
+        PendingAck,
+        outgoing::Outgoing
+    );
+    println!(
+        "depth={} notified={} retry={}",
+        std::mem::offset_of!(WorkerHandle, depth),
+        std::mem::offset_of!(WorkerHandle, notified),
+        std::mem::offset_of!(WorkerHandle, retry_qos2)
+    );
 }

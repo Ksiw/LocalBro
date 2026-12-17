@@ -70,13 +70,18 @@ fn worker(
                                 Token(token),
                                 Interest::READABLE.add(Interest::WRITABLE),
                             )?;
+                            let websocket = mode.is_websocket();
                             match transport::Transport::new(stream, mode) {
                                 Ok(transport) => {
                                     let settings=&shared.settings;
                                     let n=settings.sockets.fetch_add(1, Ordering::Relaxed);
                                     if settings.max_clients!=0 && n>=settings.max_clients {
                                         settings.sockets.fetch_sub(1,Ordering::Relaxed);
-                                    } else {clients.insert(token, Client::new(transport));}
+                                    } else {
+                                        let mut client = Client::new(transport);
+                                        if websocket { client.ws = Some(Box::default()); }
+                                        clients.insert(token, client);
+                                    }
                                 }
                                 Err(error) => eprintln!("TLS setup: {error}"),
                             }
@@ -140,11 +145,8 @@ fn worker(
                                     } else {
                                         use zeroize::Zeroize;
                                         client.input.zeroize();
-                                        let result =
-                                            client.queue(&[0x20, 2, 0, 5]).and_then(|()| {
-                                                client.close_when_flushed = true;
-                                                client.flush()
-                                            });
+                                        let result = reject_connect(client, 5, 0x87)
+                                            .and_then(|()| client.flush());
                                         failed = result.is_err();
                                     }
                                     if client.buffered_work || !client.pauses.is_empty() {
@@ -244,7 +246,7 @@ fn worker(
                     read_limited = !client.read_eof;
                 }
                 while !client.buffered_work {
-                    let limit = READ_SLICE.saturating_sub(client.input.len());
+                    let limit = READ_SLICE.saturating_sub(client.ws.as_ref().map_or(client.input.len(), |ws| ws.raw_in.len()));
                     let limit = if limit == 0 { READ_SLICE } else { limit };
                     match client.stream.read(&mut buffer[..limit]) {
                         Ok(0) => {
@@ -252,22 +254,30 @@ fn worker(
                             break;
                         }
                         Ok(n) => {
-                            client.input.extend_from_slice(&buffer[..n]);
+                            // Never feed a decoded MQTT suffix back to the WS decoder.
+                            if shared.settings.detect_ws && !client.connected && client.ws.is_none()
+                                && client.input.is_empty() && buffer[0] == b'G' {
+                                client.ws = Some(Box::default());
+                            }
+                            #[cfg(feature = "security-preparation")]
+                            let decoded = if client.ws.is_some() { client.input.len() } else { 0 };
+                            let input = client.ws.as_mut().map_or(&mut client.input, |ws| &mut ws.raw_in);
+                            input.extend_from_slice(&buffer[..n]);
                             #[cfg(feature = "security-preparation")]
                             if !client.connected {
                                 use zeroize::Zeroize;
                                 buffer[..n].zeroize();
                             }
                             #[cfg(feature = "security-preparation")]
-                            if client.auth_pending.is_some() && client.input.len() > 256 * 1024 {
+                            if client.auth_pending.is_some() && decoded.saturating_add(input.len()) > 256 * 1024 {
                                 dead = true;
                                 break;
                             }
-                            if client.input.len() > MAX_INPUT_BUFFER {
+                            if input.len() > MAX_INPUT_BUFFER {
                                 dead = true;
                                 break;
                             }
-                            if client.input.len() >= READ_SLICE {
+                            if input.len() >= READ_SLICE {
                                 read_limited = true;
                                 break;
                             }
@@ -394,6 +404,6 @@ fn worker(
 }
 
 mod lifecycle;
-pub use lifecycle::MioBroker;
+pub use lifecycle::{BindError, MioBroker};
 use lifecycle::Settings;
 

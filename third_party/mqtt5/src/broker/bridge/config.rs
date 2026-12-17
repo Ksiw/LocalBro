@@ -25,6 +25,12 @@ pub struct BridgeConfig {
     /// Password for authentication (optional)
     pub password: Option<String>,
 
+    /// Separate local ACL identity. Remote credentials never cross this boundary.
+    #[serde(skip)]
+    pub local_username: Option<String>,
+    #[serde(skip)]
+    pub local_password: Option<String>,
+
     /// Transport protocol to use for the bridge connection
     #[serde(default)]
     pub protocol: BridgeProtocol,
@@ -305,6 +311,8 @@ impl BridgeConfig {
             client_id: format!("bridge-{name}"),
             username: None,
             password: None,
+            local_username: None,
+            local_password: None,
             protocol: BridgeProtocol::Tcp,
             use_tls: false,
             tls_server_name: None,

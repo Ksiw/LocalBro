@@ -23,5 +23,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
         run: cargo test --locked
+      - name: Check Mio listeners and authenticated bridge
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --bin localbro
+          python3 scripts/check_mio_listeners.py
+          python3 scripts/check_mio_bridge.py
       - name: Run Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
+
+  mio:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - library: reactor
+            experiment: ""
+          - library: security-preparation
+            experiment: --features security-preparation
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Mio unit tests
+        run: cargo test --locked --manifest-path third_party/mqtt5/Cargo.toml --no-default-features --features "${{ matrix.library }}" --lib broker::reactor
+      - name: MQTT protocol tests
+        run: cargo test --locked --manifest-path experiments/reactor/Cargo.toml ${{ matrix.experiment }} --test protocol

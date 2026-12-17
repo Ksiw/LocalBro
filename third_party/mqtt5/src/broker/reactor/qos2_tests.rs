@@ -7,7 +7,21 @@ mod tests {
             topic: Arc::from("a/b"),
             payload: data.into(),
             retain: false,
+            props: None,
+            expires_at: None,
         }
+    }
+
+    #[test]
+    fn duplicate_keeps_original_expiry() {
+        let mut incoming = Incoming::<u8>::new(1024, 2);
+        let mut first = msg(b"payload");
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        first.expires_at = Some(deadline);
+        incoming.publish(1, false, first.clone()).unwrap();
+        first.expires_at = Some(deadline + std::time::Duration::from_secs(1));
+        assert_eq!(incoming.publish(1, true, first).unwrap(), PublishResult::Duplicate);
+        assert_eq!(incoming.message(1).unwrap().expires_at, Some(deadline));
     }
 
     #[test]

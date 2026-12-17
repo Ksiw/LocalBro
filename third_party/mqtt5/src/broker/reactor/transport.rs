@@ -4,10 +4,25 @@ use std::io::{self, Read, Write};
 #[cfg(feature = "security-preparation")]
 use std::sync::Arc;
 
+#[derive(Clone)]
 pub(crate) enum TransportMode {
+    WebSocket,
+    #[cfg(feature = "security-preparation")]
+    SecureWebSocket(Arc<rustls::ServerConfig>),
     Plain,
     #[cfg(feature = "security-preparation")]
     Tls(Arc<rustls::ServerConfig>),
+}
+
+impl TransportMode {
+    pub(super) fn is_websocket(&self) -> bool {
+        match self {
+            Self::WebSocket => true,
+            #[cfg(feature = "security-preparation")]
+            Self::SecureWebSocket(_) => true,
+            _ => false,
+        }
+    }
 }
 
 pub(crate) struct Transport {
@@ -20,13 +35,13 @@ impl Transport {
     pub(crate) fn new(socket: TcpStream, mode: TransportMode) -> io::Result<Self> {
         #[cfg(feature = "security-preparation")]
         let tls = match mode {
-            TransportMode::Plain => None,
-            TransportMode::Tls(config) => {
+            TransportMode::Plain | TransportMode::WebSocket => None,
+            TransportMode::Tls(config) | TransportMode::SecureWebSocket(config) => {
                 Some(rustls::ServerConnection::new(config).map_err(io::Error::other)?)
             }
         };
         #[cfg(not(feature = "security-preparation"))]
-        let TransportMode::Plain = mode;
+        let _ = mode;
         Ok(Self {
             socket,
             #[cfg(feature = "security-preparation")]

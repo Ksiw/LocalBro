@@ -124,6 +124,7 @@ impl Client {
     fn prepare_output(&mut self, additional: usize) -> io::Result<()> {
         if self.written == self.output.len() {
             self.output.clear();
+            if let Some(ws) = &mut self.ws { ws.framed_end = 0; }
             self.written = 0;
         }
         if self
@@ -139,6 +140,9 @@ impl Client {
             ));
         }
         if self.output.len().saturating_add(additional) > MAX_CLIENT_OUTPUT && self.written > 0 {
+            if let Some(ws) = &mut self.ws {
+                ws.framed_end = ws.framed_end.saturating_sub(self.written);
+            }
             self.output.drain(..self.written);
             self.written = 0;
         }
@@ -164,14 +168,14 @@ impl Client {
             0x30 | (message.qos << 1) | if dup { 0x08 } else { 0 } | u8::from(message.retain);
         let expiry = message
             .expires_at
-            .map(|exp| exp.saturating_duration_since(Instant::now()).as_secs() as u32);
+            .map(remaining_expiry);
         self.queue_publish_with_expiry(
             flags,
             message.topic.as_bytes(),
             Some(packet_id),
             &message.payload,
             expiry,
-            0,
+            message.sub_id,
             message.props.as_deref(),
         )
     }
@@ -267,6 +271,7 @@ impl Client {
         }
         if self.written == self.output.len() {
             self.output.clear();
+            if let Some(ws) = &mut self.ws { ws.framed_end = 0; }
             self.written = 0;
         }
         self.stream.flush_encrypted()?;
