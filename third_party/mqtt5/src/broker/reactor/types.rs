@@ -199,13 +199,24 @@ struct V5Delivery {
     completion: Option<Arc<PublishCompletion>>,
 }
 
-/// Compact 8-byte tagged pointer packing `Option<Arc<PublishCompletion>>` and `Option<Box<V5Delivery>>`.
+const _: () = {
+    assert!(std::mem::align_of::<PublishCompletion>() >= 2);
+    assert!(std::mem::align_of::<V5Delivery>() >= 2);
+    fn require_send_sync<T: Send + Sync>() {}
+    let _ = require_send_sync::<(Arc<PublishCompletion>, Box<V5Delivery>)>;
+};
+
+/// Compact pointer-sized tagged pointer packing `Option<Arc<PublishCompletion>>` and `Option<Box<V5Delivery>>`.
 /// - `None`: neither completion nor v5 metadata.
 /// - `ptr` with bit 0 == 0: `Arc::into_raw(completion)` (no v5 metadata).
 /// - `ptr` with bit 0 == 1: `Box::into_raw(Box::new(V5Delivery))` tagged with `| 1`.
 struct DeliveryMeta(Option<std::ptr::NonNull<u8>>);
 
+// SAFETY: the private pointer owns one Arc count or a unique Box. Both
+// payloads are Send + Sync (checked above). Shared access only borrows;
+// taking ownership requires &mut self and clears the corresponding slot.
 unsafe impl Send for DeliveryMeta {}
+// SAFETY: shared references expose only immutable borrows tied to self.
 unsafe impl Sync for DeliveryMeta {}
 
 impl DeliveryMeta {
@@ -220,6 +231,7 @@ impl DeliveryMeta {
             let ptr = completion.map(|c| {
                 let raw = Arc::into_raw(c) as *mut u8;
                 debug_assert!((raw as usize) & 1 == 0);
+                // SAFETY: Arc::into_raw is non-null and aligned.
                 unsafe { std::ptr::NonNull::new_unchecked(raw) }
             });
             Self(ptr)
@@ -231,6 +243,7 @@ impl DeliveryMeta {
                 completion,
             })) as *mut u8;
             debug_assert!((boxed as usize) & 1 == 0);
+            // SAFETY: Box::into_raw is non-null and setting bit zero preserves that.
             Self(Some(unsafe {
                 std::ptr::NonNull::new_unchecked(boxed.map_addr(|a| a | 1))
             }))
@@ -242,6 +255,7 @@ impl DeliveryMeta {
         let ptr = self.0?;
         if (ptr.as_ptr() as usize) & 1 != 0 {
             let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
+            // SAFETY: clearing the tag restores the owned Box pointer.
             Some(unsafe { &*real })
         } else {
             None
@@ -250,25 +264,17 @@ impl DeliveryMeta {
 
     #[inline]
     fn has_completion(&self) -> bool {
-        let Some(ptr) = self.0 else {
-            return false;
-        };
-        if (ptr.as_ptr() as usize) & 1 == 0 {
-            true
-        } else {
-            let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
-            unsafe { (&*real).completion.is_some() }
-        }
+        self.completion_ref().is_some()
     }
 
     #[inline]
     fn completion_ref(&self) -> Option<&PublishCompletion> {
         let ptr = self.0?;
         if (ptr.as_ptr() as usize) & 1 == 0 {
+            // SAFETY: the untagged Arc count stays live for this borrow.
             Some(unsafe { &*(ptr.as_ptr() as *const PublishCompletion) })
         } else {
-            let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
-            unsafe { (&*real).completion.as_deref() }
+            self.v5()?.completion.as_deref()
         }
     }
 
@@ -277,9 +283,11 @@ impl DeliveryMeta {
         let ptr = self.0?;
         if (ptr.as_ptr() as usize) & 1 == 0 {
             self.0 = None;
+            // SAFETY: clearing self.0 transfers the sole owned count exactly once.
             Some(unsafe { Arc::from_raw(ptr.as_ptr() as *const PublishCompletion) })
         } else {
             let real = ptr.as_ptr().map_addr(|a| a & !1) as *mut V5Delivery;
+            // SAFETY: exclusive access to the untagged Box through &mut self.
             unsafe { (&mut *real).completion.take() }
         }
     }
@@ -292,9 +300,11 @@ impl Drop for DeliveryMeta {
             return;
         };
         if (ptr.as_ptr() as usize) & 1 == 0 {
+            // SAFETY: take removed the owned Arc count from self.
             unsafe { drop(Arc::from_raw(ptr.as_ptr() as *const PublishCompletion)) };
         } else {
             let real = ptr.as_ptr().map_addr(|a| a & !1) as *mut V5Delivery;
+            // SAFETY: restore the original unique Box pointer exactly once.
             unsafe { drop(Box::from_raw(real)) };
         }
     }

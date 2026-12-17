@@ -102,6 +102,7 @@ pub struct ClientHandler {
     pub(super) ack_batch_buffer: BytesMut,
     pub(super) defer_ack_flush: bool,
     pub(super) skip_bridge_forwarding: bool,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
     pub(super) pending_target_flow: Option<u64>,
     pub(super) flow_closed_rx: Option<mpsc::Receiver<u64>>,
     #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
@@ -199,6 +200,7 @@ impl ClientHandler {
             ack_batch_buffer: BytesMut::with_capacity(4096),
             defer_ack_flush: false,
             skip_bridge_forwarding: false,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
             pending_target_flow: None,
             flow_closed_rx: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]

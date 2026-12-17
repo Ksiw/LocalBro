@@ -789,6 +789,7 @@ impl ClientHandler {
         }
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), feature = "transport-quic"))]
     pub(super) async fn send_routable(&mut self, routable: RoutableMessage) -> Result<()> {
         self.pending_target_flow = routable.target_flow;
         let result = self.send_publish(routable.publish).await;

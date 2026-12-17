@@ -3,6 +3,30 @@ use super::*;
 mod tests {
     use super::tests_a::test_client;
     use super::*;
+
+    #[test]
+    fn delivery_meta_owns_one_completion_until_take_or_drop() {
+        for sub_id in [0, 1] {
+            let done = Arc::new(PublishCompletion::new(0));
+            let make = || DeliveryMeta::new(None, sub_id, None, Some(done.clone()));
+            let pending = make();
+            assert_eq!(Arc::strong_count(&done), 2);
+            drop(pending);
+            assert_eq!(Arc::strong_count(&done), 1);
+
+            let mut meta = make();
+            assert!(meta.has_completion());
+            let taken = meta.take_completion().unwrap();
+            assert!(Arc::ptr_eq(&done, &taken));
+            assert!(!meta.has_completion());
+            assert!(meta.take_completion().is_none());
+            assert_eq!(meta.v5().map(|v| v.sub_id), (sub_id != 0).then_some(sub_id));
+            drop(meta);
+            assert_eq!(Arc::strong_count(&done), 2);
+            drop(taken);
+            assert_eq!(Arc::strong_count(&done), 1);
+        }
+    }
     #[test]
     fn payload_roundtrip_at_inline_boundary() {
         for n in [0, 1, 7, 13, 14, 15, 16, 1024] {

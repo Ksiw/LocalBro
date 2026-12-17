@@ -2938,32 +2938,32 @@ fn v5_subscribe_no_local() {
     assert_eq!(receive(&mut b), b"\x90\x04\0\x01\0\0");
 
     // A publishes twice (second hits route cache): B receives both, A receives neither.
-    a.write_all(b"\x30\x07\0\x03a/b\01").unwrap();
-    a.write_all(b"\x30\x07\0\x03a/b\02").unwrap();
-    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\01");
-    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\02");
+    a.write_all(b"\x30\x07\0\x03a/b\x001").unwrap();
+    a.write_all(b"\x30\x07\0\x03a/b\x002").unwrap();
+    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\x001");
+    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\x002");
     assert!(a.read(&mut [0u8; 64]).is_err());
 
     // B publishes: both A and B receive.
-    b.write_all(b"\x30\x07\0\x03a/b\03").unwrap();
-    assert_eq!(receive(&mut a), b"\x30\x07\0\x03a/b\03");
-    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\03");
+    b.write_all(b"\x30\x07\0\x03a/b\x003").unwrap();
+    assert_eq!(receive(&mut a), b"\x30\x07\0\x03a/b\x003");
+    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\x003");
 
     // A also subscribes to a/+ with No Local = 0: A must now receive its own publish to a/b.
     a.write_all(b"\x82\x09\0\x02\0\0\x03a/+\0").unwrap();
     assert_eq!(receive(&mut a), b"\x90\x04\0\x02\0\0");
-    a.write_all(b"\x30\x07\0\x03a/b\04").unwrap();
-    assert_eq!(receive(&mut a), b"\x30\x07\0\x03a/b\04");
-    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\04");
+    a.write_all(b"\x30\x07\0\x03a/b\x004").unwrap();
+    assert_eq!(receive(&mut a), b"\x30\x07\0\x03a/b\x004");
+    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\x004");
 
     // Unsubscribe a/+ and re-subscribe a/b with No Local = 0 (same QoS): A receives own publish.
     a.write_all(b"\xa2\x08\0\x03\0\0\x03a/+").unwrap();
     assert_eq!(receive(&mut a), b"\xb0\x04\0\x03\0\0");
     a.write_all(b"\x82\x09\0\x04\0\0\x03a/b\0").unwrap();
     assert_eq!(receive(&mut a), b"\x90\x04\0\x04\0\0");
-    a.write_all(b"\x30\x07\0\x03a/b\05").unwrap();
-    assert_eq!(receive(&mut a), b"\x30\x07\0\x03a/b\05");
-    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\05");
+    a.write_all(b"\x30\x07\0\x03a/b\x005").unwrap();
+    assert_eq!(receive(&mut a), b"\x30\x07\0\x03a/b\x005");
+    assert_eq!(receive(&mut b), b"\x30\x07\0\x03a/b\x005");
 }
 
 #[test]
@@ -2980,22 +2980,22 @@ fn v5_subscribe_retain_as_published() {
     assert_eq!(receive(&mut rap0), b"\x90\x04\0\x01\0\0");
 
     // Live publish with RETAIN = 1 (0x31).
-    pub_c.write_all(b"\x31\x07\0\x03r/t\01").unwrap();
-    assert_eq!(receive(&mut rap1), b"\x31\x07\0\x03r/t\01");
-    assert_eq!(receive(&mut rap0), b"\x30\x07\0\x03r/t\01");
+    pub_c.write_all(b"\x31\x07\0\x03r/t\x001").unwrap();
+    assert_eq!(receive(&mut rap1), b"\x31\x07\0\x03r/t\x001");
+    assert_eq!(receive(&mut rap0), b"\x30\x07\0\x03r/t\x001");
 
     // New subscriber with RAP = 0 still gets RETAIN = 1 for stored retained message.
     let mut late = connect_v5(addr, "v5-rap-late");
     late.write_all(b"\x82\x09\0\x01\0\0\x03r/t\0").unwrap();
     assert_eq!(receive(&mut late), b"\x90\x04\0\x01\0\0");
-    assert_eq!(receive(&mut late), b"\x31\x07\0\x03r/t\01");
+    assert_eq!(receive(&mut late), b"\x31\x07\0\x03r/t\x001");
 }
 
 #[test]
 fn v5_subscribe_retain_handling() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
     let mut pub_c = connect_v5(addr, "v5-rh-pub");
-    pub_c.write_all(b"\x31\x07\0\x03h/t\01").unwrap();
+    pub_c.write_all(b"\x31\x07\0\x03h/t\x001").unwrap();
 
     let mut sub = v5_session(addr, "v5-rh-sub", true, Some(60), false, false);
     sub.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
@@ -3010,7 +3010,7 @@ fn v5_subscribe_retain_handling() {
     assert_eq!(receive(&mut sub), b"\xb0\x04\0\x02\0\0");
     sub.write_all(b"\x82\x09\0\x03\0\0\x03h/t\x10").unwrap();
     assert_eq!(receive(&mut sub), b"\x90\x04\0\x03\0\0");
-    assert_eq!(receive(&mut sub), b"\x31\x07\0\x03h/t\01");
+    assert_eq!(receive(&mut sub), b"\x31\x07\0\x03h/t\x001");
 
     // Re-subscribe with RH = 1 and different QoS (0x11): filter already exists -> no retained.
     sub.write_all(b"\x82\x09\0\x04\0\0\x03h/t\x11").unwrap();
@@ -3020,7 +3020,7 @@ fn v5_subscribe_retain_handling() {
     // Re-subscribe with RH = 0 (0x01): always sends retained.
     sub.write_all(b"\x82\x09\0\x05\0\0\x03h/t\x01").unwrap();
     assert_eq!(receive(&mut sub), b"\x90\x04\0\x05\0\x01");
-    assert_eq!(receive(&mut sub), b"\x31\x07\0\x03h/t\01");
+    assert_eq!(receive(&mut sub), b"\x31\x07\0\x03h/t\x001");
 
     // Reconnect persistent session: filter still exists -> RH = 1 does not send retained.
     drop(sub);
@@ -3202,13 +3202,13 @@ fn v5_shared_subscriptions() {
     }
     let mut c1 = 0;
     let mut c2 = 0;
-    while receive(&mut s1).len() > 0 {
+    while !receive(&mut s1).is_empty() {
         c1 += 1;
         if c1 == 2 {
             break;
         }
     }
-    while receive(&mut s2).len() > 0 {
+    while !receive(&mut s2).is_empty() {
         c2 += 1;
         if c2 == 2 {
             break;

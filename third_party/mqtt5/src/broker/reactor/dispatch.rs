@@ -89,8 +89,8 @@ fn process_buffered_input(
 ) -> io::Result<()> {
     batches.yield_after_frame = false;
     client.buffered_work = false;
-    batches.active = Default::default();
-    batches.required = Default::default();
+    batches.active = masks::Workers::default();
+    batches.required = masks::Workers::default();
     let mut wake_workers = masks::Workers::default();
     if client.ws.is_some() && ws_process_input(client)? {
         return Ok(());
@@ -248,6 +248,7 @@ fn process_buffered_input(
 }
 
 fn dispatch(
+    defer_flush: Option<usize>,
     deliveries: &mut Vec<Delivery>,
     touched: &mut Vec<usize>,
     index: usize,
@@ -321,7 +322,7 @@ fn dispatch(
             if !accepted && recipient.is_some() {
                 break true;
             }
-            if !batch.as_slice().first().is_some_and(|d| d.token == token) {
+            if batch.as_slice().first().is_none_or(|d| d.token != token) {
                 break false;
             }
         };
@@ -361,6 +362,11 @@ fn dispatch(
             token,
         };
         shared.metrics.observe(id, client);
+        // The event owner runs drive_client immediately after dispatch.
+        // Send its local PUBLISH and PUBREC together in one socket write.
+        if defer_flush == Some(token) {
+            continue;
+        }
         let failed = client
             .flush_ready_acks()
             .and_then(|()| client.flush())
