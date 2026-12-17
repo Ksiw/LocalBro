@@ -3,3 +3,10 @@ dist/
 broker.json
 *.log
 *.json.localbro/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
+
+# Runtime retained snapshots and temporary atomic-write files
+third_party/mqtt5/mqtt_storage/retained/
