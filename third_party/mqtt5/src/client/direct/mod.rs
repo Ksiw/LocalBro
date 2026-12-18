@@ -1329,8 +1329,8 @@ impl DirectClientInner {
 
     #[cfg(not(feature = "transport-quic"))]
     #[allow(clippy::unused_async)]
-    pub(crate) async fn recover_flows(&self) -> crate::error::Result<usize> {
-        Ok(0)
+    pub(crate) fn recover_flows(&self) -> impl std::future::Future<Output = crate::error::Result<usize>> {
+        std::future::ready(Ok(0))
     }
 
     #[cfg(feature = "transport-quic")]

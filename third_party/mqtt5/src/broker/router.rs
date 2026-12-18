@@ -865,12 +865,12 @@ impl MessageRouter {
     }
 
     #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
-    pub async fn unsubscribe(
+    pub fn unsubscribe(
         &self,
         client_id: &str,
         topic_filter: &str,
         flow_id: Option<u64>,
-    ) -> bool {
+    ) -> impl std::future::Future<Output = bool> {
         let (actual_filter, _) = parse_shared_subscription(topic_filter);
 
         let res = {
@@ -899,11 +899,11 @@ impl MessageRouter {
             self.rebuild_bitmasks();
             res
         };
-        res
+        std::future::ready(res)
     }
 
     #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
-    pub async fn unsubscribe_by_flow(&self, client_id: &str, flow_id: u64) -> Vec<String> {
+    pub fn unsubscribe_by_flow(&self, client_id: &str, flow_id: u64) -> impl std::future::Future<Output = Vec<String>> {
         let mut removed_filters = Vec::new();
 
         {
@@ -951,7 +951,7 @@ impl MessageRouter {
                 flow_id
             );
         }
-        removed_filters
+        std::future::ready(removed_filters)
     }
 
     /// Routes a publish message to all matching subscribers and forwards to bridges.
@@ -1513,10 +1513,10 @@ impl MessageRouter {
     }
 
     #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
-    pub async fn topic_count(&self) -> usize {
+    pub fn topic_count(&self) -> impl std::future::Future<Output = usize> {
         let exact = self.exact_subscriptions.load();
         let wildcard = self.wildcard_subscriptions.load();
-        exact.len() + wildcard.len()
+        std::future::ready(exact.len() + wildcard.len())
     }
 
     pub async fn retained_count(&self) -> usize {
@@ -1527,7 +1527,7 @@ impl MessageRouter {
     }
 
     #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
-    pub async fn subscription_count_for_client(&self, client_id: &str) -> usize {
+    pub fn subscription_count_for_client(&self, client_id: &str) -> impl std::future::Future<Output = usize> {
         let exact = self.exact_subscriptions.load();
         let wildcard = self.wildcard_subscriptions.load();
         let exact_count = exact
@@ -1540,20 +1540,20 @@ impl MessageRouter {
             .flat_map(|subs| subs.iter())
             .filter(|sub| sub.client_id == client_id)
             .count();
-        exact_count + wildcard_count
+        std::future::ready(exact_count + wildcard_count)
     }
 
     #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
-    pub async fn has_subscription(&self, client_id: &str, topic_filter: &str) -> bool {
+    pub fn has_subscription(&self, client_id: &str, topic_filter: &str) -> impl std::future::Future<Output = bool> {
         let (actual_filter, _) = parse_shared_subscription(topic_filter);
         let subs_map = if Self::has_wildcards(actual_filter) {
             self.wildcard_subscriptions.load()
         } else {
             self.exact_subscriptions.load()
         };
-        subs_map
+        std::future::ready(subs_map
             .get(actual_filter)
-            .is_some_and(|subs| subs.iter().any(|sub| sub.client_id == client_id))
+            .is_some_and(|subs| subs.iter().any(|sub| sub.client_id == client_id)))
     }
 
     pub async fn has_retained_message(&self, topic: &str) -> bool {
