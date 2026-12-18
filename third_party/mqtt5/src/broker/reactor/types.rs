@@ -230,7 +230,7 @@ impl DeliveryMeta {
         if expiry.is_none() && sub_id == 0 && props.is_none() {
             let ptr = completion.map(|c| {
                 let raw = Arc::into_raw(c) as *mut u8;
-                debug_assert!((raw as usize) & 1 == 0);
+                debug_assert_eq!((raw as usize) & 1, 0);
                 // SAFETY: Arc::into_raw is non-null and aligned.
                 unsafe { std::ptr::NonNull::new_unchecked(raw) }
             });
@@ -242,7 +242,7 @@ impl DeliveryMeta {
                 props,
                 completion,
             })).cast::<u8>();
-            debug_assert!((boxed as usize) & 1 == 0);
+            debug_assert_eq!((boxed as usize) & 1, 0);
             // SAFETY: Box::into_raw is non-null and setting bit zero preserves that.
             Self(Some(unsafe {
                 std::ptr::NonNull::new_unchecked(boxed.map_addr(|a| a | 1))

@@ -399,11 +399,7 @@ impl MessageRouter {
             latency_samples: self.fanout_metrics.latency_samples.load(Ordering::Relaxed),
             latency_avg_ns: {
                 let samples = self.fanout_metrics.latency_samples.load(Ordering::Relaxed);
-                if samples == 0 {
-                    0
-                } else {
-                    self.fanout_metrics.latency_total_ns.load(Ordering::Relaxed) / samples
-                }
+                self.fanout_metrics.latency_total_ns.load(Ordering::Relaxed).checked_div(samples).unwrap_or(0)
             },
         }
     }
