@@ -18,7 +18,7 @@ import time
 
 def check_tui(port: int) -> None:
     terminal_escape = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-    expected = f"127.0.0.1:{port}".encode()
+    expected = f"0.0.0.0:{port}".encode()
 
     with tempfile.TemporaryDirectory(prefix="localbro-package-tui-") as directory:
         Path(directory, "broker.json").write_text(
