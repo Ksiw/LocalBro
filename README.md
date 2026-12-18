@@ -87,16 +87,22 @@ Linux release packages are built on Ubuntu 24.04 and target glibc 2.39 or newer.
 
 ### Quick Start
 
-1. Install LocalBro, open your terminal, and run `localbro` (this opens the control interface right in the terminal).
-2. Press `F4` (Settings):
-   - choose your language;
-   - select access mode: **Require auth** or **Anonymous access**;
-   - in network mode, make sure **Local network** is selected (not **Local only**) so devices on your LAN can connect.
-3. If you enabled authentication, press `F3` and add users.
-4. Return to `F4` and press **Start** — in the top-right corner you will see `[daemon] ● RUNNING`.
+#### First launch
+
+1. After installation, run `localbro` in a terminal to open the control panel.
+2. Press `F4` to open settings. Use the arrow keys to select a setting and `Enter` to change it. Choose your preferred language under **Interface Language**.
+3. Under **Network: Bind Mode**, choose where clients can connect from.
+   - **LocalOnly (127.0.0.1)** accepts connections from this computer only.
+   - **LocalNetwork (0.0.0.0)** is the default and listens on all IPv4 interfaces. Choose this for devices on your network and restrict access to trusted networks with your firewall.
+4. Under **Access: Require Auth**, enable authentication to require a username and password. Press `F3`, then `a` to add a user. For a local test without credentials, disable authentication.
+5. Press `F4`, then `s` to save. Select **▶ Start** and press `Enter`. If the broker is already running, select **↻ Restart** to apply the changes.
+
+When the status shows **RUNNING**, connect your MQTT client to the broker’s IP address on port `1883` (default). On the same computer, use `127.0.0.1`.
+
+#### Command-line reference
 
 ```bash
-# Open TUI (attaches to running daemon, or manages/starts it)
+# Open the control panel
 localbro
 
 # Attach TUI strictly to an already running daemon
@@ -108,6 +114,8 @@ localbro --headless
 # Control running daemon via CLI
 localbro ctl status
 localbro ctl stats --json
+
+# Stop the daemon
 localbro ctl shutdown
 ```
 
@@ -182,27 +190,35 @@ Linux-пакеты собираются на Ubuntu 24.04 и рассчитан�
 
 ### Быстрый старт
 
-1. Установите LocalBro, откройте терминал и выполните `localbro` (откроется интерфейс управления прямо в терминале).
-2. Нажмите `F4` (Настройки):
-   - выберите язык;
-   - выберите режим: **Требовать авторизацию** или **Анонимный доступ**;
-   - в режиме доступа убедитесь, что выбран **Local network** (а не **Local only**), чтобы к брокеру могли подключаться устройства из локальной сети.
-3. Если выбрали авторизацию — нажмите `F3` и добавьте пользователей.
-4. Снова перейдите на `F4` и нажмите **Старт** — справа вверху появится индикатор `[демон] ● RUNNING`.
+#### Первый запуск
+
+1. После установки выполните в терминале `localbro`. Откроется панель управления брокером.
+2. Нажмите `F4`, чтобы открыть настройки. Выбирайте пункты стрелками ↑ и ↓, меняйте значения клавишей `Enter`. В пункте **Язык интерфейса (Language)** выберите удобный язык.
+3. В разделе **Сеть: Режим доступа (Bind)** укажите, откуда будут подключаться клиенты.
+   - **LocalOnly (127.0.0.1)** — только с этого компьютера.
+   - **LocalNetwork (0.0.0.0)** — режим по умолчанию, доступный с других устройств в сети. Брокер будет слушать все IPv4-интерфейсы. Ограничьте доступ доверенными сетями в настройках файрвола.
+4. Чтобы клиенты подключались по логину и паролю, включите **Доступ: Требовать авторизацию**. Нажмите `F3`, затем `a`, чтобы добавить пользователя. Для локального теста без пароля выберите **Анонимный доступ**.
+5. Нажмите `F4`, затем `s`, чтобы сохранить настройки. Выберите **▶ Старт** и нажмите `Enter`. Если брокер уже работает, выберите **↻ Перезапуск**, чтобы применить изменения.
+
+Когда появится статус **RUNNING**, подключите MQTT-клиент к IP-адресу брокера. На том же компьютере используйте `127.0.0.1`, на другом устройстве — локальный IP-адрес компьютера с LocalBro. Порт MQTT по умолчанию — `1883`.
+
+#### Команды управления
 
 ```bash
-# Открыть TUI (подключается к демону или запускает/управляет им)
+# Открыть панель управления
 localbro
 
-# Подключиться строго к уже запущенному демону
+# Подключиться к уже работающему демону
 localbro --attach
 
-# Запустить только фонового демона
+# Запустить демон без панели управления
 localbro --headless
 
-# Управление работающим демоном из CLI
+# Проверить состояние и получить статистику
 localbro ctl status
 localbro ctl stats --json
+
+# Остановить демон
 localbro ctl shutdown
 ```
 

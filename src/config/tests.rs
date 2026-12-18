@@ -15,13 +15,13 @@ fn defaults_and_auto_start_serde_roundtrip() {
     let def = StandaloneBrokerConfig::default();
     assert!(def.auto_start);
     assert_eq!(def.language, "en");
-    assert_eq!(def.bind_mode, BrokerBindMode::LocalOnly);
+    assert_eq!(def.bind_mode, BrokerBindMode::LocalNetwork);
 
     // Missing auto_start and language in JSON must use defaults (true and "en").
     let minimal: StandaloneBrokerConfig = serde_json::from_str("{}").expect("deserialize empty");
     assert!(minimal.auto_start);
     assert_eq!(minimal.language, "en");
-    assert_eq!(minimal.bind_mode, BrokerBindMode::LocalOnly);
+    assert_eq!(minimal.bind_mode, BrokerBindMode::LocalNetwork);
     assert_eq!(minimal.max_subscriptions_per_client, 512);
 
     // Explicit auto_start=false must round-trip.

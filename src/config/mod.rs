@@ -57,8 +57,8 @@ pub(crate) fn default_bridge_sub_topic() -> String {
 /// Network interface binding mode for broker listeners.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub enum BrokerBindMode {
-    #[default]
     LocalOnly,
+    #[default]
     LocalNetwork,
 }
 
@@ -235,7 +235,7 @@ impl Default for StandaloneBrokerConfig {
         Self {
             language: default_language(),
             auto_start: true,
-            bind_mode: BrokerBindMode::LocalOnly,
+            bind_mode: BrokerBindMode::LocalNetwork,
             mqtt_port: default_mqtt_port(),
             max_subscriptions_per_client: default_max_subscriptions_per_client(),
             websocket_enabled: false,
