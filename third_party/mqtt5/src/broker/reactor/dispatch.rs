@@ -13,7 +13,7 @@ fn close_client(id: ClientId, client: &mut Client, poll: &Poll, shared: &Shared)
     }
     let _ = poll.registry().deregister(&mut client.stream.socket);
     let mut router = shared.router.lock().unwrap();
-    if let Some(client_id) = &client.client_id {
+    if let Some(client_id) = &client.mqtt_id {
         if router.connections.get(client_id) == Some(&id) {
             router.connections.remove(client_id);
             router.disconnect_will(client_id, client.session_expiry, shared);
@@ -81,6 +81,7 @@ fn ws_process_input(client: &mut Client) -> io::Result<bool> {
     Ok(false)
 }
 
+#[expect(clippy::too_many_lines, reason = "Partial frame and backpressure exits share a single buffer commit")]
 fn process_buffered_input(
     client: &mut Client,
     id: ClientId,
@@ -247,12 +248,13 @@ fn process_buffered_input(
     outcome
 }
 
+#[expect(clippy::too_many_lines, reason = "One batch owns its completion mask until the final flush")]
 fn dispatch(
     defer_flush: Option<usize>,
     deliveries: &mut Vec<Delivery>,
     touched: &mut Vec<usize>,
     index: usize,
-    clients: &mut HashMap<usize, Client>,
+    clients: &mut Clients,
     poll: &Poll,
     shared: &Shared,
 ) {
@@ -279,7 +281,7 @@ fn dispatch(
             continue;
         }
         let token = first.token;
-        let mut recipient = clients.get_mut(&token);
+        let mut recipient = clients.entries.get_mut(token);
         if let Some(client) = recipient.as_deref_mut() {
             if !client.needs_flush {
                 client.needs_flush = true;
@@ -315,7 +317,7 @@ fn dispatch(
                     completion.accepted.store(accepted_mask, Ordering::Relaxed);
                     accepted_mask = 0;
                 }
-                if completion.complete_worker(std::mem::take(&mut outcome)) {
+                if completion.complete_worker(&std::mem::take(&mut outcome)) {
                     ready_workers.mark(completion.source_worker.load(Ordering::Acquire));
                 }
             }
@@ -328,7 +330,7 @@ fn dispatch(
         };
         if failed {
             shared.metrics.recipient_errors.fetch_add(1, Ordering::Relaxed);
-            if let Some(mut client) = clients.remove(&token) {
+            if let Some(mut client) = clients.remove(token) {
                 close_client(
                     ClientId {
                         worker: index,
@@ -353,7 +355,7 @@ fn dispatch(
     }
 
     for token in touched.drain(..) {
-        let Some(client) = clients.get_mut(&token) else {
+        let Some(client) = clients.entries.get_mut(token) else {
             continue;
         };
         client.needs_flush = false;
@@ -371,11 +373,12 @@ fn dispatch(
             .flush_ready_acks()
             .and_then(|()| client.flush())
             .is_err();
+        client.track_buffers(token, &mut clients.large);
         if client.slow {
             shared.metrics.observe(id, client);
         }
         if failed {
-            if let Some(mut client) = clients.remove(&token) {
+            if let Some(mut client) = clients.remove(token) {
                 close_client(id, &mut client, poll, shared);
             }
         }

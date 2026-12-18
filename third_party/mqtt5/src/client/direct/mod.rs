@@ -227,6 +227,7 @@ impl DirectClientInner {
         self.connection_epoch.fetch_add(1, Ordering::SeqCst) + 1
     }
 
+    #[cfg_attr(not(feature = "transport-quic"), expect(clippy::unused_async, reason = "QUIC closes its streams asynchronously"))]
     async fn reset_connection_runtime(&mut self, #[allow(unused_variables)] reason: &[u8]) {
         self.stop_background_tasks();
         self.keepalive_state.lock().reset();
@@ -506,9 +507,15 @@ impl DirectClientInner {
 
     /// # Errors
     ///
-    /// Returns an error if the operation fails
+    /// Returns `MqttError::NotConnected` if no session was active.
     pub async fn disconnect(&mut self) -> Result<()> {
-        self.disconnect_with_packet(true).await
+        let connected = self.is_connected();
+        // Even after a remote close, the reader and keepalive tasks need cleanup.
+        self.disconnect_with_packet(true).await?;
+        if !connected {
+            return Err(MqttError::NotConnected);
+        }
+        Ok(())
     }
 
     /// # Errors

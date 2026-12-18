@@ -2,6 +2,7 @@
 impl Client {
     #[cold]
     #[inline(never)]
+    #[expect(clippy::too_many_arguments, reason = "Keep borrowed wire fields and mutable delivery state separate")]
     fn queue_publish_with_expiry(
         &mut self,
         flags: u8,
@@ -19,7 +20,7 @@ impl Client {
             1 + match sub_id {
                 0..=127 => 1,
                 128..=16383 => 2,
-                16384..=2097151 => 3,
+                16384..=2_097_151 => 3,
                 _ => 4,
             }
         } else {
@@ -33,7 +34,7 @@ impl Client {
         let prop_len_bytes = match prop_len {
             0..=127 => 1,
             128..=16383 => 2,
-            16384..=2097151 => 3,
+            16384..=2_097_151 => 3,
             _ => 4,
         };
         let len = 2
@@ -44,7 +45,7 @@ impl Client {
         let length_bytes = match len {
             0..=127 => 1,
             128..=16383 => 2,
-            16384..=2097151 => 3,
+            16384..=2_097_151 => 3,
             _ => 4,
         };
         let total = 1 + length_bytes + len;
@@ -56,11 +57,11 @@ impl Client {
         let out = &mut self.output;
         if len < 128 {
             // A one-byte Remaining Length also bounds the topic to 125 bytes.
-            out.extend_from_slice(&[flags, len as u8, 0, topic.len() as u8]);
+            out.extend_from_slice(&[flags, u8::try_from(len).map_err(|_| io::ErrorKind::InvalidData)?, 0, u8::try_from(topic.len()).map_err(|_| io::ErrorKind::InvalidData)?]);
         } else {
             out.push(flags);
             encode_length(len, out);
-            out.extend_from_slice(&(topic.len() as u16).to_be_bytes());
+            out.extend_from_slice(&u16::try_from(topic.len()).map_err(|_| io::ErrorKind::InvalidData)?.to_be_bytes());
         }
         out.extend_from_slice(topic);
         if let Some(id) = packet_id {

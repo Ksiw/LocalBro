@@ -1,6 +1,5 @@
 struct WorkerState {
-    clients: HashMap<usize, Client>,
-    next_token: usize,
+    clients: Clients,
     batches: Batches,
     touched: Vec<usize>,
     waiting: Vec<usize>,
@@ -11,12 +10,11 @@ struct WorkerState {
 fn worker(
     index: usize,
     mut poll: Poll,
-    receiver: mpsc::Receiver<Work>,
-    shared: Arc<Shared>,
+    receiver: &mpsc::Receiver<Work>,
+    shared: &Shared,
 ) -> io::Result<()> {
     let mut state = WorkerState {
-        clients: HashMap::new(),
-        next_token: 1,
+        clients: Clients::new(),
         batches: Batches::new(shared.workers.len()),
         touched: Vec::new(),
         waiting: Vec::new(),
@@ -24,7 +22,6 @@ fn worker(
         buffer: vec![0; 64 * 1024],
     };
     let mut events = Events::with_capacity(1024);
-    let mut last_keepalive_check = Instant::now();
     loop {
         // A paused socket may not get another edge. Re-arm it explicitly.
         // Only this worker sets and consumes its own retry flag. Coalesce
@@ -32,11 +29,11 @@ fn worker(
         let own = &shared.workers[index];
         let retry = own.retry_qos2.load(Ordering::Relaxed);
         let timeout = if state.paused.is_empty() && !retry {
-            500
+            state.clients.timers.until_tick(Instant::now())
         } else {
-            1
+            Duration::from_millis(1)
         };
-        poll.poll(&mut events, Some(Duration::from_millis(timeout)))?;
+        poll.poll(&mut events, Some(timeout))?;
         if retry {
             own.retry_qos2.store(false, Ordering::Relaxed);
             if !events.iter().any(|event| event.token() == WAKE) {
@@ -44,22 +41,22 @@ fn worker(
             }
         }
 
-        state.resume_paused(&poll, &shared)?;
+        state.resume_paused(&poll, shared)?;
         for event in &events {
             if event.token() == WAKE {
                 if state
-                    .handle_wake(index, &poll, &shared, &receiver)?
+                    .handle_wake(index, &poll, shared, receiver)?
                     .is_break()
                 {
                     return Ok(());
                 }
             } else {
-                state.handle_socket(index, &poll, &shared, event)?;
+                state.handle_socket(index, &poll, shared, event)?;
             }
         }
-        if last_keepalive_check.elapsed() >= Duration::from_millis(500) {
-            last_keepalive_check = Instant::now();
-            state.maintain(index, &poll, &shared, last_keepalive_check);
+        let now = Instant::now();
+        if state.clients.timers.until_tick(now).is_zero() {
+            state.maintain(index, &poll, shared, now);
         }
     }
 }
@@ -68,7 +65,7 @@ impl WorkerState {
     fn resume_paused(&mut self, poll: &Poll, shared: &Shared) -> io::Result<()> {
         let mut resumed = Vec::new();
         for &token in &self.paused {
-            if let Some(client) = self.clients.get_mut(&token) {
+            if let Some(client) = self.clients.entries.get_mut(token) {
                 client.pauses.retain_mut(|pause| pause.waiting(shared));
                 if !client.pauses.is_empty() {
                     continue;
@@ -87,6 +84,7 @@ impl WorkerState {
 
         Ok(())
     }
+    #[expect(clippy::too_many_lines, reason = "Wake rearming and bounded queue processing must stay ordered")]
     fn handle_wake(
         &mut self,
         index: usize,
@@ -101,23 +99,13 @@ impl WorkerState {
         while let Ok(work) = receiver.try_recv() {
             match work {
                 Work::Shutdown => {
-                    for client in self.clients.values() {
+                    for client in self.clients.entries.values() {
                         shared.metrics.account(client);
                     }
                     return Ok(std::ops::ControlFlow::Break(()));
                 }
                 Work::Connect(stream, mode) => {
-                    let token = self.next_token;
-                    self.next_token = self
-                        .next_token
-                        .checked_add(1)
-                        .ok_or_else(|| io::Error::other("connection token space exhausted"))?;
-                    let mut stream = TcpStream::from_std(stream);
-                    poll.registry().register(
-                        &mut stream,
-                        Token(token),
-                        Interest::READABLE.add(Interest::WRITABLE),
-                    )?;
+                    let stream = TcpStream::from_std(stream);
                     let websocket = mode.is_websocket();
                     match transport::Transport::new(stream, mode) {
                         Ok(transport) => {
@@ -130,14 +118,27 @@ impl WorkerState {
                                 if websocket {
                                     client.ws = Some(Box::default());
                                 }
-                                self.clients.insert(token, client);
+                                let Ok(token) = self.clients.insert(client) else {
+                                    settings.sockets.fetch_sub(1, Ordering::Relaxed);
+                                    continue;
+                                };
+                                let client = self.clients.entries.get_mut(token).unwrap();
+                                if let Err(error) = poll.registry().register(
+                                    &mut client.stream.socket,
+                                    Token(token),
+                                    Interest::READABLE.add(Interest::WRITABLE),
+                                ) {
+                                    self.clients.remove(token);
+                                    settings.sockets.fetch_sub(1, Ordering::Relaxed);
+                                    return Err(error);
+                                }
                             }
                         }
                         Err(error) => eprintln!("TLS setup: {error}"),
                     }
                 }
                 Work::Disconnect(token) => {
-                    if let Some(mut client) = self.clients.remove(&token) {
+                    if let Some(mut client) = self.clients.remove(token) {
                         close_client(
                             ClientId {
                                 worker: index,
@@ -156,7 +157,7 @@ impl WorkerState {
                         continue;
                     }
                     let mut failed = false;
-                    if let Some(client) = self.clients.get_mut(&token) {
+                    if let Some(client) = self.clients.entries.get_mut(token) {
                         let matches = client
                             .auth_pending
                             .as_ref()
@@ -201,6 +202,10 @@ impl WorkerState {
                             if client.buffered_work || !client.pauses.is_empty() {
                                 self.paused.insert(token);
                             }
+                            if client.connected {
+                                self.clients.timers.schedule(token, client);
+                            }
+                            client.track_buffers(token, &mut self.clients.large);
                             failed |= client.finished_after_eof();
                             client.track_wake(token, &mut self.waiting);
                         }
@@ -217,7 +222,7 @@ impl WorkerState {
                         );
                     }
                     if failed {
-                        if let Some(mut client) = self.clients.remove(&token) {
+                        if let Some(mut client) = self.clients.remove(token) {
                             close_client(completion.ticket.client, &mut client, poll, shared);
                         }
                     }
@@ -251,7 +256,7 @@ impl WorkerState {
             shared.router.lock().unwrap().wills.retry(shared, index);
         }
         self.waiting.retain(|&token| {
-            let Some(client) = self.clients.get_mut(&token) else {
+            let Some(client) = self.clients.entries.get_mut(token) else {
                 return false;
             };
             let id = ClientId {
@@ -259,7 +264,7 @@ impl WorkerState {
                 token,
             };
             if drive_client(client, id, shared).is_err() || client.finished_after_eof() {
-                if let Some(mut client) = self.clients.remove(&token) {
+                if let Some(mut client) = self.clients.remove(token) {
                     close_client(id, &mut client, poll, shared);
                 }
                 return false;
@@ -267,12 +272,14 @@ impl WorkerState {
             if client.slow {
                 shared.metrics.observe(id, client);
             }
+            client.track_buffers(token, &mut self.clients.large);
             client.wake_tracked = client.needs_worker_wake();
             client.wake_tracked
         });
 
         Ok(std::ops::ControlFlow::Continue(()))
     }
+    #[expect(clippy::too_many_lines, reason = "Read, dispatch and close share the same readiness edge")]
     fn handle_socket(
         &mut self,
         index: usize,
@@ -281,9 +288,10 @@ impl WorkerState {
         event: &mio::event::Event,
     ) -> io::Result<()> {
         let token = event.token().0;
-        let Some(client) = self.clients.get_mut(&token) else {
+        let Some(client) = self.clients.entries.get_mut(token) else {
             return Ok(());
         };
+        let was_connected = client.connected;
         let mut dead = event.is_error();
         // RDHUP can coexist with unread data spanning several read slices.
         let mut read_eof = client.read_eof;
@@ -353,6 +361,15 @@ impl WorkerState {
                             read_limited = true;
                             break;
                         }
+                        // Linux epoll(7): a short stream read drains the current edge.
+                        // TLS can buffer plaintext. On RDHUP read through EOF.
+                        #[cfg(target_os = "linux")]
+                        if n < limit
+                            && !event.is_read_closed()
+                            && client.stream.reads_directly_from_tcp()
+                        {
+                            break;
+                        }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(_) => {
@@ -376,6 +393,9 @@ impl WorkerState {
                 dead = true;
             }
         }
+        if !was_connected && client.connected {
+            self.clients.timers.schedule(token, client);
+        }
         if !self.batches.queues[index].is_empty() {
             dispatch(
                 (!dead && !client.pending_pubrec.is_empty()).then_some(token),
@@ -387,7 +407,7 @@ impl WorkerState {
                 shared,
             );
         }
-        let Some(client) = self.clients.get_mut(&token) else {
+        let Some(client) = self.clients.entries.get_mut(token) else {
             return Ok(());
         };
         if !dead
@@ -420,6 +440,7 @@ impl WorkerState {
             dead = true;
         }
         if !dead {
+            client.track_buffers(token, &mut self.clients.large);
             client.track_wake(token, &mut self.waiting);
         }
         if !dead && (read_limited || client.buffered_work) && client.pauses.is_empty() {
@@ -430,7 +451,7 @@ impl WorkerState {
             )?;
         }
         if dead {
-            if let Some(mut client) = self.clients.remove(&token) {
+            if let Some(mut client) = self.clients.remove(token) {
                 close_client(
                     ClientId {
                         worker: index,
@@ -446,30 +467,27 @@ impl WorkerState {
         Ok(())
     }
     fn maintain(&mut self, index: usize, poll: &Poll, shared: &Shared, now: Instant) {
-        let expired: Vec<usize> = self
-            .clients
-            .iter_mut()
-            .filter_map(|(&token, client)| {
-                client.release_buffers();
-                if let (Some(cache), Some(routes)) = (&client.last_route, &shared.routes) {
-                    if cache.stale(routes) {
-                        client.last_route = None;
-                    }
+        self.clients.release_buffers();
+        while let Some(due) = self.clients.timers.due(now) {
+            for token in due {
+                let Some(client) = self.clients.entries.get_mut(token) else {
+                    continue;
+                };
+                if !client.expired(now) {
+                    self.clients.timers.schedule(token, client);
+                    continue;
                 }
-                client.expired(now).then_some(token)
-            })
-            .collect();
-        for token in expired {
-            if let Some(mut client) = self.clients.remove(&token) {
-                close_client(
-                    ClientId {
-                        worker: index,
-                        token,
-                    },
-                    &mut client,
-                    poll,
-                    shared,
-                );
+                if let Some(mut client) = self.clients.remove(token) {
+                    close_client(
+                        ClientId {
+                            worker: index,
+                            token,
+                        },
+                        &mut client,
+                        poll,
+                        shared,
+                    );
+                }
             }
         }
         if index == 0 {

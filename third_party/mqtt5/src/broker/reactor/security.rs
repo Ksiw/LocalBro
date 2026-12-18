@@ -1,4 +1,4 @@
-//! Experimental opt-in TLS and authentication using LocalBro's security providers.
+//! Experimental opt-in TLS and authentication using `LocalBro`'s security providers.
 //! Neither the feature nor the listeners are enabled by default. ACL files are
 //! loaded at startup; changes require restart. mTLS verifies a client certificate
 //! but does not map it to an MQTT user. This code is not production-ready.
@@ -298,11 +298,11 @@ impl AuthPool {
             limiter.record_attempt_with_username(request.remote, username, outcome.0);
             outcome
         });
-        Self::start(verifier, workers, queue)
+        Self::start(&verifier, workers, queue)
     }
 
     fn start(
-        verifier: std::sync::Arc<Verification>,
+        verifier: &std::sync::Arc<Verification>,
         workers: usize,
         capacity: usize,
     ) -> std::io::Result<Self> {

@@ -105,8 +105,8 @@ mod tests {
         assert!(client.flush_ready_acks().is_err());
         assert_eq!(client.output.len(), 65 * 4);
         assert_eq!(&client.output[64 * 4..], &[0x40, 2, 0, 65]);
-        assert!(client.incoming_ids.contains(&66));
-        assert!(client.incoming_ids.contains(&67));
+        assert!(client.incoming_ids.contains(66));
+        assert!(client.incoming_ids.contains(67));
     }
 
     #[test]
@@ -128,7 +128,7 @@ mod tests {
         completion.complete(true);
         client.flush_ready_acks().unwrap();
         assert_eq!(client.output, [0x40, 2, 0, 7]);
-        assert!(!client.incoming_ids.contains(&7));
+        assert!(!client.incoming_ids.contains(7));
 
         let failed = Arc::new(PublishCompletion::new(0));
         failed.add_delivery();

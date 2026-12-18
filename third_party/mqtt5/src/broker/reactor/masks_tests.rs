@@ -1,3 +1,4 @@
+use super::super::{matches_filter, routes};
 use super::*;
 #[cfg(test)]
 mod tests {
@@ -12,14 +13,14 @@ mod tests {
         }
         assert_eq!(ids.len(), 65535);
         for id in (1..=u16::MAX).rev() {
-            assert!(ids.contains(&id));
-            assert!(ids.remove(&id));
-            assert!(!ids.remove(&id));
+            assert!(ids.contains(id));
+            assert!(ids.remove(id));
+            assert!(!ids.remove(id));
         }
         assert_eq!(ids.len(), 0);
         assert!(ids.insert(1));
         assert!(ids.insert(65535));
-        assert!(!ids.contains(&1024));
+        assert!(!ids.contains(1024));
     }
 
     fn sub(token: usize, qos: u8) -> Subscription {

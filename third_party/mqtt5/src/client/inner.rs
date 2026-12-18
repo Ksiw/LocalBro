@@ -179,7 +179,7 @@ impl MqttClient {
                 }
                 Err(e) => {
                     let raw_code = e.raw_os_error();
-                    let is_transient = matches!(raw_code, Some(4) | Some(11) | Some(16));
+                    let is_transient = matches!(raw_code, Some(4 | 11 | 16));
                     if is_transient && attempt < 2 {
                         tracing::warn!(
                             addr_str = %addr_str,

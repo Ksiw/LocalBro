@@ -10,6 +10,8 @@ pub(super) struct Aliases {
     peer_max: u16,
 }
 
+type Resolved = (Option<Arc<str>>, Option<u32>, Option<Arc<[u8]>>);
+
 impl Aliases {
     pub fn new(peer_max: u16) -> Self {
         Self {
@@ -20,12 +22,13 @@ impl Aliases {
 
     // Return the resolved name (when wire topic was empty), optional Message Expiry Interval,
     // and optional forwarded PUBLISH properties (0x01, 0x03, 0x08, 0x09, 0x26).
+    #[expect(clippy::too_many_lines, reason = "Decode properties in wire order with one cursor and duplicate mask")]
     pub fn resolve(
         &mut self,
         topic: &str,
         data: &[u8],
         pos: &mut usize,
-    ) -> Result<(Option<Arc<str>>, Option<u32>, Option<Arc<[u8]>>), u8> {
+    ) -> Result<Resolved, u8> {
         let len = varint_at(data, pos).map_err(|_| 0x81u8)?;
         let end = pos
             .checked_add(len)
@@ -152,7 +155,7 @@ impl Aliases {
         if self.outgoing.len() >= usize::from(self.peer_max) {
             return None;
         }
-        let id = self.outgoing.len() as u16 + 1;
+        let id = u16::try_from(self.outgoing.len()).expect("bounded by alias maximum") + 1;
         self.outgoing.insert(topic.to_vec(), id);
         Some((id, true))
     }

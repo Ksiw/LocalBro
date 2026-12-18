@@ -135,6 +135,8 @@ impl MqttClient {
         }
     }
 
+    /// # Errors
+    /// The TLS configuration is invalid or cannot be applied.
     pub async fn try_set_tls_config(
         &self,
         cert_pem: Option<Vec<u8>>,

@@ -1,5 +1,5 @@
 //! Worker-local recipient lists for repeatedly published, non-retained topics.
-use super::*;
+use super::{io, Arc, Subscription, HashMap, Delivery, DeliveryTopic, Batches, Payload, PublishCompletion, DeliveryMeta, Client, Shared, Protocol, MAX_CLIENT_OUTPUT, Ordering, encode_length, Clients, Poll, masks, close_client, ClientId};
 
 // Fold required recipients locally before publishing one worker result.
 // A stale token can remain in queued batches after the socket was evicted.
@@ -115,7 +115,7 @@ impl Frames {
         if frame.is_empty() {
             frame.push(0x30);
             encode_length(len, frame);
-            frame.extend_from_slice(&(group.name.len() as u16).to_be_bytes());
+            frame.extend_from_slice(&u16::try_from(group.name.len()).map_err(|_| io::ErrorKind::InvalidData)?.to_be_bytes());
             frame.extend_from_slice(group.name.as_bytes());
             if v5 {
                 frame.push(0);
@@ -130,7 +130,7 @@ impl Frames {
     pub(super) fn dispatch(
         &mut self,
         mut delivery: Delivery,
-        clients: &mut HashMap<usize, Client>,
+        clients: &mut Clients,
         touched: &mut Vec<usize>,
         poll: &Poll,
         shared: &Shared,
@@ -147,7 +147,7 @@ impl Frames {
         for &(token, max_qos) in &group.members {
             let qos = delivery.qos.min(max_qos);
             let required = delivery.qos == 2 || qos > 0;
-            let Some(client) = clients.get_mut(&token) else {
+            let Some(client) = clients.entries.get_mut(token) else {
                 if qos == 0 {
                     shared
                         .metrics
@@ -193,7 +193,7 @@ impl Frames {
                     .metrics
                     .recipient_errors
                     .fetch_add(1, Ordering::Relaxed);
-                if let Some(mut c) = clients.remove(&token) {
+                if let Some(mut c) = clients.remove(token) {
                     close_client(
                         ClientId {
                             worker: group.worker,
@@ -212,7 +212,7 @@ impl Frames {
             }
         }
         if let Some(c) = delivery.meta.take_completion() {
-            if c.complete_worker(outcome) {
+            if c.complete_worker(&outcome) {
                 ready.mark(c.source_worker.load(Ordering::Acquire));
             }
         }
@@ -221,6 +221,7 @@ impl Frames {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MAX_BATCH_DELIVERIES;
     use super::*;
 
     #[test]
@@ -260,11 +261,11 @@ fn isolation_requires_a_survivor_and_never_masks_other_errors() {
     for (delivered, failed) in [(false, false), (true, false), (true, true)] {
         let receipt = PublishCompletion::transient(0, 2);
         receipt.add_delivery();
-        assert!(!receipt.complete_worker(Outcome {
+        assert!(!receipt.complete_worker(&Outcome {
             unavailable: true,
             ..Outcome::default()
         }));
-        assert!(receipt.complete_worker(Outcome {
+        assert!(receipt.complete_worker(&Outcome {
             delivered,
             failed,
             unavailable: !delivered

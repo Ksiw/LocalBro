@@ -68,7 +68,7 @@ impl LangPack {
             chart_traffic_prefix: "Tráfico".into(),
             about_lines: vec![
                 "  Autor:    Ksiw (stewhiki@gmail.com)".into(),
-                "  Licencia: Freeware con atribución".into(),
+                format!("  Licencia: {}", env!("CARGO_PKG_LICENSE")),
                 "  Avisos de terceros: ver THIRD_PARTY_NOTICES.txt (MIT / Apache-2.0 / BSD / ISC)".into(),
                 "  Proyecto principal: https://t.me/mqtt_control_rs".into(),
                 "".into(),

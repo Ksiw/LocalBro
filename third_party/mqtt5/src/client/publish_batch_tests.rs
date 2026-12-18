@@ -58,7 +58,7 @@ fn decode_frame(mut encoded: &[u8]) -> Result<Vec<Packet>> {
         let mut body = &encoded[header_len..packet_len];
         packets.push(decode_packet_body_with_version(
             fixed_header.packet_type,
-            &fixed_header,
+            fixed_header,
             &mut body,
             5,
         )?);

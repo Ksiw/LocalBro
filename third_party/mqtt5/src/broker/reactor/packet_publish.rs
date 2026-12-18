@@ -1,5 +1,6 @@
 
-#[inline(always)]
+#[inline]
+#[expect(clippy::too_many_lines, reason = "Keep routing and acknowledgement order visible during hot path review")]
 fn handle_publish(
     client: &mut Client,
     id: ClientId,
@@ -9,6 +10,10 @@ fn handle_publish(
     batches: &mut Batches,
     wake_workers: &mut masks::Workers,
 ) -> io::Result<()> {
+    // Fast paths validate the generation on lookup. Drop stale plans on a miss.
+    if let (Some(cache), Some(routes)) = (&client.last_route, &shared.routes) {
+        if cache.stale(routes) { client.last_route = None; }
+    }
     let v5 = client.protocol == Protocol::V5;
             let qos = (header >> 1) & 3;
             if v5 && qos == 2 && !shared.experimental_qos2 {
@@ -64,11 +69,11 @@ fn handle_publish(
                 let packet_id = u16::from_be_bytes([pair[0], pair[1]]);
                 if v5 {
                     pos = after_properties;
-                    if client.incoming_ids.contains(&packet_id) {
+                    if client.incoming_ids.contains(packet_id) {
                         return client.queue(&[0x50, 3, pair[0], pair[1], 0x91]);
                     }
                 }
-                if packet_id == 0 || client.incoming_ids.contains(&packet_id) {
+                if packet_id == 0 || client.incoming_ids.contains(packet_id) {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
                 let message = qos2::Message {
@@ -427,7 +432,7 @@ fn handle_publish(
                                     qos,
                                     retain && sub.retain_as_published,
                                     expires_at.map(|exp| {
-                                        exp.saturating_duration_since(Instant::now()).as_secs() as u32
+                                        u32::try_from(exp.saturating_duration_since(Instant::now()).as_secs()).unwrap_or(u32::MAX)
                                     }),
                                     props.clone(),
                                     batches,

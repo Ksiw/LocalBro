@@ -28,16 +28,17 @@ impl TransportMode {
 pub(crate) struct Transport {
     pub(crate) socket: TcpStream,
     #[cfg(feature = "security-preparation")]
-    tls: Option<rustls::ServerConnection>,
+    tls: Option<Box<rustls::ServerConnection>>,
 }
 
 impl Transport {
+    #[cfg_attr(not(feature = "security-preparation"), expect(clippy::needless_pass_by_value, clippy::unnecessary_wraps, reason = "Keep the same transport interface when TLS is compiled out"))]
     pub(crate) fn new(socket: TcpStream, mode: TransportMode) -> io::Result<Self> {
         #[cfg(feature = "security-preparation")]
         let tls = match mode {
             TransportMode::Plain | TransportMode::WebSocket => None,
             TransportMode::Tls(config) | TransportMode::SecureWebSocket(config) => {
-                Some(rustls::ServerConnection::new(config).map_err(io::Error::other)?)
+                Some(Box::new(rustls::ServerConnection::new(config).map_err(io::Error::other)?))
             }
         };
         #[cfg(not(feature = "security-preparation"))]
@@ -49,6 +50,16 @@ impl Transport {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(feature = "security-preparation"), expect(clippy::unused_self, reason = "Keep the same transport interface when TLS is compiled out"))]
+    pub(super) fn reads_directly_from_tcp(&self) -> bool {
+        #[cfg(feature = "security-preparation")]
+        return self.tls.is_none();
+        #[cfg(not(feature = "security-preparation"))]
+        true
+    }
+
+    #[cfg_attr(not(feature = "security-preparation"), expect(clippy::unused_self, clippy::unnecessary_wraps, reason = "Keep the same transport interface when TLS is compiled out"))]
     pub(crate) fn flush_encrypted(&mut self) -> io::Result<()> {
         #[cfg(feature = "security-preparation")]
         if let Some(tls) = &mut self.tls {
@@ -57,6 +68,7 @@ impl Transport {
         Ok(())
     }
 
+    #[cfg_attr(not(feature = "security-preparation"), expect(clippy::unused_self, reason = "Keep the same transport interface when TLS is compiled out"))]
     pub(crate) fn pending_encrypted(&self) -> bool {
         #[cfg(feature = "security-preparation")]
         if let Some(tls) = &self.tls {
@@ -82,9 +94,8 @@ fn drain_tls(tls: &mut rustls::ServerConnection, writer: &mut impl Write) -> io:
 impl Read for Transport {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         #[cfg(feature = "security-preparation")]
-        if self.tls.is_some() {
+        if let Some(tls) = &mut self.tls {
             loop {
-                let tls = self.tls.as_mut().unwrap();
                 match tls.reader().read(buffer) {
                     Ok(n) if n > 0 => return Ok(n),
                     Ok(0) => return Ok(0),
@@ -95,7 +106,7 @@ impl Read for Transport {
                 let count = match tls.read_tls(&mut self.socket) {
                     Ok(count) => count,
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        self.flush_encrypted()?;
+                        drain_tls(tls, &mut self.socket)?;
                         return Err(error);
                     }
                     Err(error) => return Err(error),
@@ -105,7 +116,7 @@ impl Read for Transport {
                 }
                 tls.process_new_packets()
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                self.flush_encrypted()?;
+                drain_tls(tls, &mut self.socket)?;
             }
         }
         self.socket.read(buffer)
@@ -115,10 +126,10 @@ impl Read for Transport {
 impl Write for Transport {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         #[cfg(feature = "security-preparation")]
-        if self.tls.is_some() {
-            self.flush_encrypted()?;
-            let written = self.tls.as_mut().unwrap().writer().write(buffer)?;
-            self.flush_encrypted()?;
+        if let Some(tls) = &mut self.tls {
+            drain_tls(tls, &mut self.socket)?;
+            let written = tls.writer().write(buffer)?;
+            drain_tls(tls, &mut self.socket)?;
             return Ok(written);
         }
         self.socket.write(buffer)

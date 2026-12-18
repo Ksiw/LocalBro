@@ -24,9 +24,9 @@ pub struct TcpConfig {
     pub nodelay: bool,
     /// Socket keepalive option
     pub keepalive: bool,
-    /// Socket send buffer size (SO_SNDBUF)
+    /// Socket send buffer size (`SO_SNDBUF`)
     pub send_buffer_size: Option<u32>,
-    /// Socket receive buffer size (SO_RCVBUF)
+    /// Socket receive buffer size (`SO_RCVBUF`)
     pub recv_buffer_size: Option<u32>,
 }
 
@@ -65,14 +65,14 @@ impl TcpConfig {
         self
     }
 
-    /// Sets the socket send buffer size (SO_SNDBUF)
+    /// Sets the socket send buffer size (`SO_SNDBUF`)
     #[must_use]
     pub fn with_send_buffer_size(mut self, size: u32) -> Self {
         self.send_buffer_size = Some(size);
         self
     }
 
-    /// Sets the socket receive buffer size (SO_RCVBUF)
+    /// Sets the socket receive buffer size (`SO_RCVBUF`)
     #[must_use]
     pub fn with_recv_buffer_size(mut self, size: u32) -> Self {
         self.recv_buffer_size = Some(size);

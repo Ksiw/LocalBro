@@ -1,4 +1,4 @@
-//! In-memory QoS 2 receive state machine used by the opt-in experimental path.
+//! In-memory `QoS` 2 receive state machine used by the opt-in experimental path.
 //!
 //! It tracks routing independently for each target, including work submitted to
 //! another worker. The caller must preserve this state across reconnections and
@@ -124,29 +124,29 @@ impl<V> IdWindow<V> {
         self.slots[index] = Some((id, value));
     }
 
-    fn get(&self, id: &u16) -> Option<&V> {
-        match self.slots.get(self.index(*id)) {
-            Some(Some((key, value))) if key == id => Some(value),
-            _ => self.overflow.get(id),
+    fn get(&self, id: u16) -> Option<&V> {
+        match self.slots.get(self.index(id)) {
+            Some(Some((key, value))) if *key == id => Some(value),
+            _ => self.overflow.get(&id),
         }
     }
 
-    fn get_mut(&mut self, id: &u16) -> Option<&mut V> {
-        let index = self.index(*id);
+    fn get_mut(&mut self, id: u16) -> Option<&mut V> {
+        let index = self.index(id);
         match self.slots.get_mut(index) {
-            Some(Some((key, value))) if key == id => Some(value),
-            _ => self.overflow.get_mut(id),
+            Some(Some((key, value))) if *key == id => Some(value),
+            _ => self.overflow.get_mut(&id),
         }
     }
 
-    fn remove(&mut self, id: &u16) -> Option<V> {
-        let index = self.index(*id);
+    fn remove(&mut self, id: u16) -> Option<V> {
+        let index = self.index(id);
         if let Some(slot) = self.slots.get_mut(index) {
-            if slot.as_ref().is_some_and(|(key, _)| key == id) {
+            if slot.as_ref().is_some_and(|(key, _)| *key == id) {
                 return slot.take().map(|(_, value)| value);
             }
         }
-        self.overflow.remove(id)
+        self.overflow.remove(&id)
     }
 }
 
@@ -203,7 +203,7 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
         if id == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        if let Some(entry) = self.entries.get(&id) {
+        if let Some(entry) = self.entries.get(id) {
             // A retransmit has a newly calculated Instant. Keep the original
             // deadline and never extend it on DUP.
             if !dup || !entry.message.same_publish(&message) {
@@ -225,11 +225,11 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
     }
 
     pub fn discard_unreleased(&mut self, id: u16) -> io::Result<()> {
-        let entry = self.entries.get(&id).ok_or(io::ErrorKind::InvalidInput)?;
+        let entry = self.entries.get(id).ok_or(io::ErrorKind::InvalidInput)?;
         if !matches!(entry.phase, Phase::AwaitRelease) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let entry = self.entries.remove(&id).unwrap();
+        let entry = self.entries.remove(id).unwrap();
         self.bytes -= entry.message.size();
         Ok(())
     }
@@ -241,7 +241,7 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
         if id == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let Some(entry) = self.entries.get_mut(&id) else {
+        let Some(entry) = self.entries.get_mut(id) else {
             return Ok(false);
         };
         if matches!(entry.phase, Phase::AwaitRelease) {
@@ -287,29 +287,29 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
     }
 
     pub fn batch_ready(&self, id: u16) -> Option<io::Result<bool>> {
-        match &self.entries.get(&id)?.phase {
+        match &self.entries.get(id)?.phase {
             Phase::Batch(receipt, _) => Some(batch_accepted(receipt)),
             _ => None,
         }
     }
 
     pub fn contains(&self, id: u16) -> bool {
-        self.entries.get(&id).is_some()
+        self.entries.get(id).is_some()
     }
 
     pub fn message(&self, id: u16) -> Option<&Message> {
-        self.entries.get(&id).map(|entry| &entry.message)
+        self.entries.get(id).map(|entry| &entry.message)
     }
 
     fn routing_mut(&mut self, id: u16) -> Option<&mut Routing<T>> {
-        match &mut self.entries.get_mut(&id)?.phase {
+        match &mut self.entries.get_mut(id)?.phase {
             Phase::Routing(r) => Some(r),
             _ => None,
         }
     }
 
     pub fn pending_targets(&self, id: u16) -> Vec<T> {
-        match self.entries.get(&id).map(|entry| &entry.phase) {
+        match self.entries.get(id).map(|entry| &entry.phase) {
             Some(Phase::Routing(r)) if r.pending != 0 => r
                 .targets
                 .iter()
@@ -362,7 +362,7 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
 
     /// A racing completion must wake the current owner after reconnect.
     pub fn retarget_receipts(&self, id: u16, worker: usize) -> bool {
-        let Some(Phase::Routing(entry)) = self.entries.get(&id).map(|e| &e.phase) else {
+        let Some(Phase::Routing(entry)) = self.entries.get(id).map(|e| &e.phase) else {
             return false;
         };
         let mut completed = false;
@@ -388,7 +388,7 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
     }
 
     /// Only an authoritative failure may be retried. An unknown outcome must
-    /// remain InFlight until resolved; treating it as failure risks duplicates.
+    /// remain `InFlight` until resolved; treating it as failure risks duplicates.
     pub fn resolve(&mut self, id: u16, target: &T, accepted: bool) -> io::Result<()> {
         let Some(Routing {
             targets,
@@ -414,7 +414,7 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
     }
 
     pub fn can_complete(&self, id: u16) -> bool {
-        match self.entries.get(&id).map(|entry| &entry.phase) {
+        match self.entries.get(id).map(|entry| &entry.phase) {
             Some(Phase::Batch(receipt, _)) => matches!(batch_accepted(receipt), Ok(true)),
             Some(Phase::Routing(r)) => r.remaining == 0,
             _ => false,
@@ -424,7 +424,7 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
     // A repeated PUBREL after completion needs only PUBCOMP. For a live
     // batch, use direct slots for the common sequential window.
     pub fn finish_batch(&mut self, id: u16) -> io::Result<Option<bool>> {
-        let Some(entry) = self.entries.get(&id) else {
+        let Some(entry) = self.entries.get(id) else {
             return Ok(Some(true));
         };
         let Phase::Batch(receipt, count) = &entry.phase else {
@@ -434,17 +434,17 @@ impl<T: Eq + Hash + Clone> Incoming<T> {
             return Ok(Some(false));
         }
         self.target_slots -= *count;
-        self.bytes -= self.entries.remove(&id).unwrap().message.size();
+        self.bytes -= self.entries.remove(id).unwrap().message.size();
         Ok(Some(true))
     }
 
     /// Finish only after routing has succeeded for every target. Unknown id is
-    /// handled separately by release() for duplicate PUBREL after PUBCOMP.
+    /// handled separately by `release()` for duplicate PUBREL after PUBCOMP.
     pub fn finish(&mut self, id: u16) -> io::Result<()> {
         if !self.can_complete(id) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let entry = self.entries.remove(&id).unwrap();
+        let entry = self.entries.remove(id).unwrap();
         self.bytes -= entry.message.size();
         self.target_slots -= match entry.phase {
             Phase::Routing(r) => r.targets.len(),

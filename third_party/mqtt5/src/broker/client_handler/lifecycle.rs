@@ -121,7 +121,7 @@ impl ClientHandler {
     }
 
     pub(super) fn outbound_packet_id(&mut self, requested: Option<u16>) -> Result<u16> {
-        if let Some(id) = requested.filter(|id| *id != 0 && !self.outbound_ids.contains(id)) {
+        if let Some(id) = requested.filter(|id| *id != 0 && !self.outbound_ids.contains(*id)) {
             return Ok(id);
         }
         let id = self

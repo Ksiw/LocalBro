@@ -24,8 +24,8 @@ fn pump_persistent(client: &mut Client, id: ClientId, shared: &Shared) -> io::Re
             client.replay.pop_front();
             continue;
         };
-        if session.await_pubcomp.contains(&packet_id) {
-            client.queue(&[0x62, 2, (packet_id >> 8) as u8, packet_id as u8])?;
+        if session.await_pubcomp.contains(packet_id) {
+            client.queue(&[0x62, 2, packet_id.to_be_bytes()[0], packet_id.to_be_bytes()[1]])?;
         } else {
             if !client.can_queue_stored(message) {
                 return Ok(());
@@ -80,7 +80,7 @@ fn drive_client(client: &mut Client, id: ClientId, shared: &Shared) -> io::Resul
 
 fn encode_length(mut value: usize, out: &mut Vec<u8>) {
     loop {
-        let mut byte = (value % 128) as u8;
+        let mut byte = value.to_le_bytes()[0] & 0x7f;
         value /= 128;
         if value != 0 {
             byte |= 0x80;
@@ -152,7 +152,7 @@ fn varint_at(data: &[u8], pos: &mut usize) -> io::Result<usize> {
     Err(io::ErrorKind::InvalidData.into())
 }
 
-/// Only CONNECT properties whose semantics are fully met by this QoS 0/1 clean
+/// Only CONNECT properties whose semantics are fully met by this `QoS` 0/1 clean
 /// subset are accepted. All others are rejected before session creation.
 fn v5_connect_properties(data: &[u8], pos: &mut usize) -> io::Result<(u16, u16, u32, u32)> {
     let length = varint_at(data, pos)?;

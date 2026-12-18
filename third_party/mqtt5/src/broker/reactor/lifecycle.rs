@@ -1,4 +1,6 @@
-use super::*;
+use super::{SocketAddr, io, Arc, AtomicUsize, TcpListener, RouterState, MAX_INPUT_BUFFER, Duration, AtomicBool, retained, serve, bridges, Ordering};
+#[cfg(feature = "security-preparation")]
+use super::security;
 use crate::broker::{config::BrokerConfig, sys_topics::BrokerStats};
 use tokio::sync::{broadcast, watch};
 
@@ -27,6 +29,7 @@ impl std::error::Error for BindError {
 }
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "These are independent broker configuration switches")]
 pub(super) struct Settings {
     pub stats: Option<Arc<BrokerStats>>,
     pub sockets: AtomicUsize,
@@ -67,7 +70,7 @@ impl Settings {
     }
 }
 
-/// LocalBro MQTT 3.1.1 and MQTT 5 service with explicit readiness and shutdown.
+/// `LocalBro` MQTT 3.1.1 and MQTT 5 service with explicit readiness and shutdown.
 pub struct MioBroker {
     #[cfg(feature = "security-preparation")]
     tls_socket: Option<TcpListener>,
@@ -79,6 +82,8 @@ pub struct MioBroker {
 }
 
 impl MioBroker {
+    /// # Errors
+    /// The requested listener, authentication or persistence settings are unsupported.
     pub fn validate(config: &BrokerConfig) -> Result<(), String> {
         config.validate().map_err(|e| e.to_string())?;
         if config.bind_addresses.len() != 1 {
@@ -152,7 +157,7 @@ impl MioBroker {
         supported.storage_config = config.storage_config.clone();
         #[cfg(feature = "security-preparation")]
         {
-            supported.tls_config = config.tls_config.clone();
+            supported.tls_config.clone_from(&config.tls_config);
             // Whitelist only what AuthSystem actually consumes. In particular,
             // accepting a JWT or SCRAM config here would bypass verification.
             supported.auth_config.allow_anonymous = auth.allow_anonymous;
@@ -166,9 +171,9 @@ impl MioBroker {
                 supported.auth_config.rate_limit.enabled = auth.rate_limit.enabled;
             }
         }
-        supported.websocket_config = config.websocket_config.clone();
-        supported.websocket_tls_config = config.websocket_tls_config.clone();
-        supported.bridges = config.bridges.clone();
+        supported.websocket_config.clone_from(&config.websocket_config);
+        supported.websocket_tls_config.clone_from(&config.websocket_tls_config);
+        supported.bridges.clone_from(&config.bridges);
         let actual = serde_json::to_value(config).map_err(|e| e.to_string())?;
         let expected = serde_json::to_value(supported).map_err(|e| e.to_string())?;
         for (key, value) in actual.as_object().ok_or("invalid broker settings")? {
@@ -179,6 +184,8 @@ impl MioBroker {
         Ok(())
     }
 
+    /// # Errors
+    /// Configuration validation, listener binding or snapshot setup fails.
     pub fn bind(config: BrokerConfig) -> Result<Self, BindError> {
         Self::validate(&config).map_err(BindError::Config)?;
         let address = config.bind_addresses[0];
@@ -202,7 +209,7 @@ impl MioBroker {
             .and_then(|ws| ws.bind_addresses.first().copied())
             .map(|addr| TcpListener::bind(addr).map_err(|source| BindError::Io { addr, source }))
             .transpose()?;
-        let wss_listener = config
+        let secure_websocket = config
             .websocket_tls_config
             .as_ref()
             .and_then(|ws| ws.bind_addresses.first().copied())
@@ -223,12 +230,12 @@ impl MioBroker {
             mqtt5: true,
             snapshot_dir,
             ws_listener,
-            wss_listener,
-            bridges: config.bridges.clone(),
+            wss_listener: secure_websocket,
+            bridges: config.bridges,
             #[cfg(feature = "security-preparation")]
-            tls_config: config.tls_config.clone(),
+            tls_config: config.tls_config,
             #[cfg(feature = "security-preparation")]
-            auth_config: config.auth_config.clone(),
+            auth_config: config.auth_config,
             ..Default::default()
         };
         Ok(Self {
@@ -252,13 +259,23 @@ impl MioBroker {
         self.shutdown.clone()
     }
 
+    /// # Errors
+    /// The broker has already run, or startup or the worker loop fails.
     pub async fn run(&mut self) -> io::Result<()> {
+        struct Stop(Arc<AtomicBool>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        const DEFAULT_WORKERS: usize = 4;
+        const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(60);
         let mut shutdown = self.shutdown.subscribe();
         let listener = self
             .listener
             .take()
             .ok_or_else(|| io::Error::other("Mio already started"))?;
-        let mut settings = self.settings.take().unwrap();
+        let mut settings = self.settings.take().ok_or_else(|| io::Error::other("missing Mio settings"))?;
         let local_addr = listener.local_addr()?;
         let bridges = std::mem::take(&mut settings.bridges);
         let snapshot_dir = settings.snapshot_dir.take();
@@ -298,8 +315,6 @@ impl MioBroker {
                 ))
             }
         };
-        const DEFAULT_WORKERS: usize = 4;
-        const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(60);
 
         let workers = std::thread::available_parallelism().map_or(DEFAULT_WORKERS, usize::from);
         let ready = self.ready.clone();
@@ -316,7 +331,7 @@ impl MioBroker {
             serve(
                 listener,
                 workers,
-                flag,
+                &flag,
                 settings,
                 snapshot,
                 #[cfg(feature = "security-preparation")]
@@ -330,13 +345,7 @@ impl MioBroker {
             )
         });
         let (stop_bridges, stop_rx) = watch::channel(());
-        let mut bridge_tasks = bridges::spawn_bridges(local_addr, bridges, stop_rx);
-        struct Stop(Arc<AtomicBool>);
-        impl Drop for Stop {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::Release);
-            }
-        }
+        let mut bridge_tasks = bridges::spawn_bridges(local_addr, bridges, &stop_rx);
         let guard = Stop(stopping);
         let result = tokio::select! {
             result=&mut task=>result,

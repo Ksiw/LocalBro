@@ -290,3 +290,9 @@ fn inline_topic_keeps_utf8_bytes_and_shares_long_names() {
         );
     }
 }
+
+#[test]
+fn plain_client_keeps_optional_handshakes_out_of_line() {
+    // Guard the per-slot cost even in builds with TLS and authentication.
+    assert!(std::mem::size_of::<Client>() <= 1024);
+}

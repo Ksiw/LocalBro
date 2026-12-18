@@ -89,19 +89,19 @@ mod tests {
         for (i, id) in ids.into_iter().enumerate() {
             window.insert(id, i);
             for (j, key) in ids[..=i].iter().enumerate() {
-                assert_eq!(window.get(key), Some(&j));
+                assert_eq!(window.get(*key), Some(&j));
             }
         }
         for id in ids {
-            *window.get_mut(&id).unwrap() += 1;
+            *window.get_mut(id).unwrap() += 1;
         }
         for (i, id) in ids.into_iter().enumerate() {
-            assert_eq!(window.remove(&id), Some(i + 1));
-            assert!(window.get(&id).is_none());
+            assert_eq!(window.remove(id), Some(i + 1));
+            assert!(window.get(id).is_none());
             window.insert(id, i);
         }
         for (i, id) in ids.into_iter().enumerate().rev() {
-            assert_eq!(window.remove(&id), Some(i));
+            assert_eq!(window.remove(id), Some(i));
         }
         assert!(window.overflow.is_empty());
     }

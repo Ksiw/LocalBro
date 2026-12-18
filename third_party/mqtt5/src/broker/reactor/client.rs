@@ -7,9 +7,12 @@ struct PendingConnect {
     keepalive: Duration,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "Independent readiness and protocol flags can be set simultaneously")]
 struct Client {
     timing: routes::Timing,
     last_route: Option<routes::RouteCache>,
+    timer_tick: u64,
+    buffer_tracked: bool,
     big_input: bool,
     big_output: bool,
     stream: transport::Transport,
@@ -35,12 +38,12 @@ struct Client {
     pauses: Vec<pressure::Pause>,
     close_when_flushed: bool,
     #[cfg(feature = "security-preparation")]
-    auth_pending: Option<PendingConnect>,
+    auth_pending: Option<Box<PendingConnect>>,
     #[cfg(feature = "security-preparation")]
     principal: Option<Arc<str>>,
     #[cfg(feature = "security-preparation")]
     auth_generation: u64,
-    client_id: Option<String>,
+    mqtt_id: Option<String>,
     persistent_id: Option<Arc<str>>,
     replay: VecDeque<u16>,
     keepalive: Duration,
@@ -65,6 +68,8 @@ impl Client {
             stream,
             timing: routes::Timing::default(),
             last_route: None,
+            timer_tick: 0,
+            buffer_tracked: false,
             big_input: false,
             big_output: false,
             // Grow to actual traffic. Most subscribers only send short control frames.
@@ -94,7 +99,7 @@ impl Client {
             principal: None,
             #[cfg(feature = "security-preparation")]
             auth_generation: 0,
-            client_id: None,
+            mqtt_id: None,
             persistent_id: None,
             replay: VecDeque::new(),
             keepalive: Duration::ZERO,
@@ -199,7 +204,7 @@ impl Client {
         let length_bytes = match len {
             0..=127 => 1,
             128..=16383 => 2,
-            16384..=2097151 => 3,
+            16384..=2_097_151 => 3,
             _ => 4,
         };
         let total = 1 + length_bytes + len;
@@ -209,11 +214,11 @@ impl Client {
         self.prepare_output(total)?;
         let out = &mut self.output;
         if len < 128 {
-            out.extend_from_slice(&[flags, len as u8, 0, topic.len() as u8]);
+            out.extend_from_slice(&[flags, u8::try_from(len).map_err(|_| io::ErrorKind::InvalidData)?, 0, u8::try_from(topic.len()).map_err(|_| io::ErrorKind::InvalidData)?]);
         } else {
             out.push(flags);
             encode_length(len, out);
-            out.extend_from_slice(&(topic.len() as u16).to_be_bytes());
+            out.extend_from_slice(&u16::try_from(topic.len()).map_err(|_| io::ErrorKind::InvalidData)?.to_be_bytes());
         }
         out.extend_from_slice(topic);
         if let Some(id) = packet_id {
@@ -278,17 +283,22 @@ impl Client {
         Ok(())
     }
 
-    fn expired(&self, now: Instant) -> bool {
-        let idle = now.duration_since(self.last_activity);
+    fn deadline(&self) -> Option<Instant> {
         if !self.connected {
-            idle > CONNECT_TIMEOUT
+            Some(self.last_activity + CONNECT_TIMEOUT)
+        } else if self.keepalive.is_zero() {
+            None
         } else {
-            !self.keepalive.is_zero() && idle > self.keepalive + self.keepalive / 2
+            Some(self.last_activity + self.keepalive + self.keepalive / 2)
         }
     }
 
+    fn expired(&self, now: Instant) -> bool {
+        self.deadline().is_some_and(|deadline| now > deadline)
+    }
+
     // Only these clients can make progress without a socket event or a
-    // direct delivery. Tokens are monotonic and never reused in this worker.
+    // direct delivery. Tokens include a generation and are never reused in this worker.
     fn needs_worker_wake(&self) -> bool {
         self.persistent_id.is_some()
             || !self.pending_acks.is_empty()
@@ -351,8 +361,8 @@ impl Client {
     }
 
     fn queue_puback(&mut self, packet_id: u16) -> io::Result<()> {
-        self.queue(&[0x40, 2, (packet_id >> 8) as u8, packet_id as u8])?;
-        self.incoming_ids.remove(&packet_id);
+        self.queue(&[0x40, 2, packet_id.to_be_bytes()[0], packet_id.to_be_bytes()[1]])?;
+        self.incoming_ids.remove(packet_id);
         Ok(())
     }
 
@@ -382,7 +392,7 @@ impl Client {
         if self.pending.is_empty()
             && (delivery.qos == 0 || self.inflight.len() < usize::from(self.v5_receive_maximum))
         {
-            return self.encode_delivery(delivery);
+            return self.encode_delivery(&delivery);
         }
         self.pending_bytes += size;
         self.pending.push_back(delivery);
@@ -402,12 +412,12 @@ impl Client {
             }
             let delivery = self.pending.pop_front().unwrap();
             self.pending_bytes -= 9 + delivery.topic.len() + delivery.payload.len();
-            self.encode_delivery(delivery)?;
+            self.encode_delivery(&delivery)?;
         }
         Ok(())
     }
 
-    fn encode_delivery(&mut self, delivery: Delivery) -> io::Result<()> {
+    fn encode_delivery(&mut self, delivery: &Delivery) -> io::Result<()> {
         let packet_id = if delivery.qos > 0 {
             let id = self
                 .inflight

@@ -1,5 +1,7 @@
 //! Wills are owned by the router so takeover and deadline cancellation are atomic.
-use super::*;
+#[cfg(test)]
+use super::{Mutex, Waker, WorkerHandle, DeliveryTopic, AtomicUsize, AtomicBool, Poll, Settings, pressure, WAKE, DeliveryMeta};
+use super::{Arc, Payload, Instant, ClientId, io, varint_at, str_at, bytes_at, has_forbidden_topic_byte, Client, Shared, RouterState, RetainedMessage, Ordering, Batches, masks, routes, MAX_BATCH_DELIVERIES, route_to_subscriber, Duration, HashMap, VecDeque, Delivery, mpsc, Work, WORK_QUEUE_CAPACITY};
 
 pub(super) struct Will {
     topic: Arc<str>,
@@ -74,7 +76,7 @@ pub(super) fn parse(
                     seen |= bit;
                     let start = i;
                     let _ = str_at(props, &mut i)?;
-                    raw_props.push(prop_id as u8);
+                    raw_props.push(if prop_id == 3 { 3 } else { 8 });
                     raw_props.extend_from_slice(&props[start..i]);
                 }
                 0x09 => {
@@ -120,7 +122,7 @@ pub(super) fn parse(
 impl Will {
     #[cfg(feature = "security-preparation")]
     pub(super) fn authorize(&mut self, client: &Client, shared: &Shared) -> bool {
-        self.principal = client.principal.clone();
+        self.principal.clone_from(&client.principal);
         self.allowed(shared)
     }
     #[cfg(feature = "security-preparation")]
@@ -371,7 +373,7 @@ impl RouterState {
 }
 
 pub(super) fn normal_disconnect(client: &Client, id: ClientId, shared: &Shared) {
-    if let Some(name) = &client.client_id {
+    if let Some(name) = &client.mqtt_id {
         shared.router.lock().unwrap().wills.cancel(name, id);
     }
 }

@@ -205,10 +205,10 @@ pub(super) fn encode_frame(first_byte: u8, payload: &[u8], out: &mut Vec<u8>) {
     out.push(first_byte);
     let len = payload.len();
     if len < 126 {
-        out.push(len as u8);
-    } else if len <= u16::MAX as usize {
+        out.push(u8::try_from(len).unwrap_or_default());
+    } else if let Ok(short) = u16::try_from(len) {
         out.push(126);
-        out.extend_from_slice(&(len as u16).to_be_bytes());
+        out.extend_from_slice(&short.to_be_bytes());
     } else {
         out.push(127);
         out.extend_from_slice(&(len as u64).to_be_bytes());
@@ -224,6 +224,7 @@ fn accept_key(key: &str) -> String {
     STANDARD.encode(digest)
 }
 
+#[expect(clippy::many_single_char_names, reason = "SHA-1 working words follow the standard a through e notation")]
 fn sha1(data: &[u8]) -> [u8; 20] {
     let mut msg = data.to_vec();
     let bit_len = (data.len() as u64) * 8;
@@ -233,11 +234,11 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
     let mut h = [
-        0x67452301u32,
-        0xEFCDAB89,
-        0x98BADCFE,
-        0x10325476,
-        0xC3D2E1F0,
+        0x6745_2301u32,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
     ];
     for chunk in msg.chunks_exact(64) {
         let mut w = [0u32; 80];
@@ -250,10 +251,10 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         let [mut a, mut b, mut c, mut d, mut e] = h;
         for (i, &wi) in w.iter().enumerate() {
             let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
-                _ => (b ^ c ^ d, 0xCA62C1D6),
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
             };
             let temp = a
                 .rotate_left(5)

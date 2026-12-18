@@ -109,10 +109,10 @@ impl Session {
 
     fn acknowledge(&mut self, packet_id: u16) {
         if let Some((_, message)) = self.inflight.remove(&packet_id) {
-            self.qos2_ids.remove(&packet_id);
+            self.qos2_ids.remove(packet_id);
             self.bytes -= message.size();
-            self.active_ids.remove(&packet_id);
-            self.await_pubcomp.remove(&packet_id);
+            self.active_ids.remove(packet_id);
+            self.await_pubcomp.remove(packet_id);
         }
     }
 }
@@ -133,7 +133,7 @@ impl From<&[u8]> for Payload {
         let mut data = [0; 14];
         data[..bytes.len()].copy_from_slice(bytes);
         Self::Inline {
-            len: bytes.len() as u8,
+            len: u8::try_from(bytes.len()).expect("inline payload length"),
             data,
         }
     }
@@ -173,7 +173,7 @@ impl From<&Arc<str>> for DeliveryTopic {
         }
         let mut bytes = [0; 14];
         bytes[..topic.len()].copy_from_slice(topic.as_bytes());
-        Self::Inline { len: topic.len() as u8, bytes }
+        Self::Inline { len: u8::try_from(topic.len()).expect("inline topic length"), bytes }
     }
 }
 
@@ -200,9 +200,9 @@ struct V5Delivery {
 }
 
 const _: () = {
+    fn require_send_sync<T: Send + Sync>() {}
     assert!(std::mem::align_of::<PublishCompletion>() >= 2);
     assert!(std::mem::align_of::<V5Delivery>() >= 2);
-    fn require_send_sync<T: Send + Sync>() {}
     let _ = require_send_sync::<(Arc<PublishCompletion>, Box<V5Delivery>)>;
 };
 
@@ -241,7 +241,7 @@ impl DeliveryMeta {
                 sub_id,
                 props,
                 completion,
-            })) as *mut u8;
+            })).cast::<u8>();
             debug_assert!((boxed as usize) & 1 == 0);
             // SAFETY: Box::into_raw is non-null and setting bit zero preserves that.
             Self(Some(unsafe {
@@ -254,7 +254,7 @@ impl DeliveryMeta {
     fn v5(&self) -> Option<&V5Delivery> {
         let ptr = self.0?;
         if (ptr.as_ptr() as usize) & 1 != 0 {
-            let real = ptr.as_ptr().map_addr(|a| a & !1) as *const V5Delivery;
+            let real = ptr.cast::<V5Delivery>().as_ptr().map_addr(|a| a & !1);
             // SAFETY: clearing the tag restores the owned Box pointer.
             Some(unsafe { &*real })
         } else {
@@ -272,7 +272,7 @@ impl DeliveryMeta {
         let ptr = self.0?;
         if (ptr.as_ptr() as usize) & 1 == 0 {
             // SAFETY: the untagged Arc count stays live for this borrow.
-            Some(unsafe { &*(ptr.as_ptr() as *const PublishCompletion) })
+            Some(unsafe { &*(ptr.cast::<PublishCompletion>().as_ptr()) })
         } else {
             self.v5()?.completion.as_deref()
         }
@@ -284,9 +284,9 @@ impl DeliveryMeta {
         if (ptr.as_ptr() as usize) & 1 == 0 {
             self.0 = None;
             // SAFETY: clearing self.0 transfers the sole owned count exactly once.
-            Some(unsafe { Arc::from_raw(ptr.as_ptr() as *const PublishCompletion) })
+            Some(unsafe { Arc::from_raw(ptr.cast::<PublishCompletion>().as_ptr()) })
         } else {
-            let real = ptr.as_ptr().map_addr(|a| a & !1) as *mut V5Delivery;
+            let real = ptr.cast::<V5Delivery>().as_ptr().map_addr(|a| a & !1);
             // SAFETY: exclusive access to the untagged Box through &mut self.
             unsafe { (&mut *real).completion.take() }
         }
@@ -301,9 +301,9 @@ impl Drop for DeliveryMeta {
         };
         if (ptr.as_ptr() as usize) & 1 == 0 {
             // SAFETY: take removed the owned Arc count from self.
-            unsafe { drop(Arc::from_raw(ptr.as_ptr() as *const PublishCompletion)) };
+            unsafe { drop(Arc::from_raw(ptr.cast::<PublishCompletion>().as_ptr())) };
         } else {
-            let real = ptr.as_ptr().map_addr(|a| a & !1) as *mut V5Delivery;
+            let real = ptr.cast::<V5Delivery>().as_ptr().map_addr(|a| a & !1);
             // SAFETY: restore the original unique Box pointer exactly once.
             unsafe { drop(Box::from_raw(real)) };
         }
@@ -348,7 +348,7 @@ impl PublishCompletion {
 
     // Single-recipient QoS 1 uses accepted as a packet mask. Only a
     // multi-recipient clean route can reuse it as a successful-worker flag.
-    fn complete_worker(&self, outcome: fanout::Outcome) -> bool {
+    fn complete_worker(&self, outcome: &fanout::Outcome) -> bool {
         if self.transient_fanout {
             if outcome.delivered {
                 self.accepted.store(1, Ordering::Relaxed);

@@ -43,7 +43,7 @@ impl CallbackDispatchPool {
     fn sender_for(&self, topic: &str) -> &mpsc::SyncSender<DispatchItem> {
         let mut hasher = DefaultHasher::new();
         topic.hash(&mut hasher);
-        let index = hasher.finish() as usize % self.senders.len();
+        let index = usize::try_from(hasher.finish() % self.senders.len() as u64).unwrap_or_default();
         &self.senders[index]
     }
 }
@@ -159,14 +159,14 @@ impl CallbackManager {
         topic_filter: &str,
         callback: PublishCallback,
     ) -> Result<CallbackId> {
-        self.register_with_dispatch_mode(topic_filter, callback, false)
+        Ok(self.register_with_dispatch_mode(topic_filter, callback, false))
     }
 
     pub(crate) fn register_inline_with_id(
         &self,
         topic_filter: &str,
         callback: PublishCallback,
-    ) -> Result<CallbackId> {
+    ) -> CallbackId {
         self.register_with_dispatch_mode(topic_filter, callback, true)
     }
 
@@ -175,7 +175,7 @@ impl CallbackManager {
         topic_filter: &str,
         callback: PublishCallback,
         dispatch_inline: bool,
-    ) -> Result<CallbackId> {
+    ) -> CallbackId {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
 
         let entry = CallbackEntry {
@@ -189,7 +189,7 @@ impl CallbackManager {
 
         self.register_internal(topic_filter, entry);
 
-        Ok(id)
+        id
     }
 
     /// # Errors
@@ -352,7 +352,7 @@ impl CallbackManager {
                 self.dropped_dispatches.fetch_add(1, Ordering::Relaxed);
             }
             Err(mpsc::TrySendError::Full(item) | mpsc::TrySendError::Disconnected(item)) => {
-                Self::run_dispatch_item(item)
+                Self::run_dispatch_item(item);
             }
         }
 
@@ -400,8 +400,7 @@ mod tests {
                 Arc::new(move |_| {
                     counter_for_callback.fetch_add(1, Ordering::Relaxed);
                 }),
-            )
-            .expect("register inline callback");
+            );
         let message = PublishPacket {
             topic_name: "test/inline".to_string(),
             packet_id: None,

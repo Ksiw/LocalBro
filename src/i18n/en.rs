@@ -80,7 +80,7 @@ impl LangPack {
             chart_traffic_prefix: "Traffic".into(),
             about_lines: vec![
                 "  Author:   Ksiw (stewhiki@gmail.com)".into(),
-                "  License:  Freeware with attribution".into(),
+                format!("  License:  {}", env!("CARGO_PKG_LICENSE")),
                 "  3rd-party notices: see THIRD_PARTY_NOTICES.txt (MIT / Apache-2.0 / BSD / ISC)".into(),
                 "  Main project (distributed automation core): https://t.me/mqtt_control_rs".into(),
                 "".into(),

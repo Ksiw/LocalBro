@@ -1,3 +1,4 @@
+#[expect(clippy::too_many_lines, reason = "Session takeover and replay share one router transaction")]
 fn finish_connect(
     client: &mut Client,
     id: ClientId,
@@ -76,7 +77,7 @@ fn finish_connect(
         }
         let session = router.sessions.get_mut(session_id.as_ref()).unwrap();
         session.discard_on_close = client.session_expiry == 0;
-        client.subscriptions.extend(session.subscriptions.keys().map(|s| s.to_string()));
+        client.subscriptions.extend(session.subscriptions.keys().map(std::string::ToString::to_string));
         client.needs_subscriber_acks = session.subscriptions.values().any(|&opts| (opts & 3) != 0);
         // Reconstruct send order only on reconnect, including after packet ID rollover.
         let mut replay: Vec<_> = session
@@ -121,7 +122,7 @@ fn finish_connect(
         );
     }
     drop(router);
-    client.client_id = Some(client_id);
+    client.mqtt_id = Some(client_id);
     client.connected = true;
     if let Some(stats)=&shared.settings.stats {stats.client_connected();}
     client.keepalive = keepalive;
@@ -150,6 +151,7 @@ fn reject_v5(client: &mut Client, reason: u8, connecting: bool) -> io::Result<()
     Ok(())
 }
 
+#[cfg(feature = "security-preparation")]
 fn reject_connect(client: &mut Client, v3_code: u8, v5_reason: u8) -> io::Result<()> {
     if client.protocol == Protocol::V5 {
         reject_v5(client, v5_reason, true)
@@ -288,6 +290,7 @@ fn submit_qos2_batch(
 // Only fresh non-retained packets on a clean session. A miss must leave
 // the packet ID unclaimed so the normal path can handle conflicts and DUP.
 #[inline]
+#[expect(clippy::too_many_lines, reason = "Keep the admission checks and acknowledgement policy together")]
 fn cached_ack_publish(
     client: &mut Client,
     id: ClientId,
@@ -348,7 +351,7 @@ fn cached_ack_publish(
         let ends = if qos2 { last.qos2_ends } else { last.qos1_ends };
         if qos2 {
             if client.serial_pubrec
-                || client.incoming_ids.contains(&pid)
+                || client.incoming_ids.contains(pid)
                 || client.pending_pubrec.len() >= MAX_PENDING_DELIVERIES
             {
                 return Ok(false);
@@ -375,15 +378,7 @@ fn cached_ack_publish(
                 .incoming_qos2
                 .batch(pid, message, subs.len(), completion.clone())?;
         }
-        if !last.groups.is_empty() {
-            fanout::enqueue(
-                batches,
-                &last.groups,
-                &payload,
-                if qos2 { 2 } else { 1 },
-                Some(&completion),
-            );
-        } else {
+        if last.groups.is_empty() {
             // Preserve recipient order. dispatch folds FANOUT_MORE into the
             // single completion at the last acknowledged delivery on each worker.
             for (i, sub) in subs.iter().enumerate() {
@@ -402,6 +397,14 @@ fn cached_ack_publish(
                     },
                 );
             }
+        } else {
+            fanout::enqueue(
+                batches,
+                &last.groups,
+                &payload,
+                if qos2 { 2 } else { 1 },
+                Some(&completion),
+            );
         }
         if qos2 {
             client.pending_pubrec.push_back(pid);
@@ -425,7 +428,7 @@ fn cached_ack_publish(
         client.timing.fast += 1;
     } else {
         if client.serial_pubrec
-            || client.incoming_ids.contains(&pid)
+            || client.incoming_ids.contains(pid)
             || client.pending_pubrec.len() >= MAX_PENDING_DELIVERIES
             || batches.size(sub.client.worker) >= MAX_BATCH_DELIVERIES
         {

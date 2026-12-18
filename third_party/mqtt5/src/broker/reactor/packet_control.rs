@@ -1,4 +1,5 @@
 
+#[expect(clippy::too_many_lines, reason = "Packet arms follow MQTT control packet order")]
 fn handle_control(
     client: &mut Client,
     id: ClientId,
@@ -22,8 +23,8 @@ fn handle_control(
                     return Err(io::ErrorKind::ConnectionAborted.into());
                 }
                 if let Some(session) = router.sessions.get_mut(session_id.as_ref()) {
-                    if session.active_ids.contains(&packet_id)
-                        && !session.qos2_ids.contains(&packet_id)
+                    if session.active_ids.contains(packet_id)
+                        && !session.qos2_ids.contains(packet_id)
                     {
                         session.acknowledge(packet_id);
                     }
@@ -46,7 +47,7 @@ fn handle_control(
                     .sessions
                     .get_mut(session_id.as_ref())
                     .ok_or(io::ErrorKind::NotFound)?;
-                if !session.qos2_ids.contains(&packet_id) {
+                if !session.qos2_ids.contains(packet_id) {
                     return unknown_pubrec(client, packet_id, ack_reason);
                 }
                 if ack_reason >= 0x80 {
@@ -78,7 +79,7 @@ fn handle_control(
                     .sessions
                     .get_mut(session_id.as_ref())
                     .ok_or(io::ErrorKind::NotFound)?;
-                if session.await_pubcomp.contains(&packet_id) {
+                if session.await_pubcomp.contains(packet_id) {
                     session.acknowledge(packet_id);
                 }
             } else if client.inflight.acknowledge(packet_id, 7, false) {
@@ -106,7 +107,7 @@ fn handle_control(
             }
             // An outstanding PUBREL is already owned by drive_pending_qos2.
             // Never scan the queue or enqueue a second copy on retransmission.
-            if client.pending_rel_ids.contains(&packet_id) {
+            if client.pending_rel_ids.contains(packet_id) {
                 return Ok(());
             }
             if poll_qos2(client, id, shared, packet_id, true)? {
@@ -143,7 +144,7 @@ fn handle_control(
                         if val == 0 {
                             return reject_v5(client, 0x82, false);
                         }
-                        sub_id = val as u32;
+                        sub_id = u32::try_from(val).map_err(|_| io::ErrorKind::InvalidData)?;
                     } else {
                         return reject_v5(client, 0x83, false);
                     }
@@ -339,7 +340,7 @@ fn handle_control(
                         if val == 0 {
                             return reject_v5(client, 0x82, false);
                         }
-                        sub_id = val as u32;
+                        sub_id = u32::try_from(val).map_err(|_| io::ErrorKind::InvalidData)?;
                     } else {
                         return reject_v5(client, 0x83, false);
                     }

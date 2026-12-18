@@ -1,4 +1,4 @@
-use super::*;
+use super::{Arc, Subscription, HashMap, masks, Ordering, fanout, AtomicU64, RouterState, io, MAX_PENDING_DELIVERIES, Mutex, Instant, ClientId, matches_filter};
 use arc_swap::ArcSwap;
 use std::hash::{BuildHasher, RandomState};
 
@@ -90,8 +90,8 @@ impl RouteCache {
             // Mix the eviction index without hashing the topic a second time.
             cache.eviction = cache
                 .eviction
-                .wrapping_mul(1664525)
-                .wrapping_add(1013904223);
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
             let victim = ((cache.eviction >> 16) as usize) & (limit - 1);
             cache.entries[victim] = plan;
         }
@@ -170,7 +170,7 @@ pub(super) struct Routes {
 
 impl Routes {
     fn shard(&self, topic: &str) -> usize {
-        self.hash.hash_one(topic) as usize % 64
+        usize::from(self.hash.hash_one(topic).to_le_bytes()[0] % 64)
     }
 
     // Writers hold the router mutex. Publish all affected filters together.
@@ -188,7 +188,7 @@ impl Routes {
                 shard.insert(
                     topic.clone(),
                     Arc::new(Exact {
-                        plan: Default::default(),
+                        plan: std::sync::OnceLock::new(),
                         persistent: subs.iter().any(|s| s.persistent_id.is_some()),
                         subs: Arc::from(subs.as_slice()),
                     }),
@@ -258,7 +258,7 @@ impl Routes {
             None => None,
         };
         if let Some(masks) = &snapshot.masks {
-            let slot = self.hash.hash_one(topic) as usize % CACHE_SIZE;
+            let slot = usize::try_from(self.hash.hash_one(topic) % CACHE_SIZE as u64).unwrap_or_default();
             let (name, recipients, plan) = CACHE.with(|cache| {
                 let mut cache = cache.borrow_mut();
                 let entry = &mut cache[slot];
@@ -340,12 +340,12 @@ impl Timing {
         router: &'a Mutex<RouterState>,
     ) -> std::sync::MutexGuard<'a, RouterState> {
         self.locked += 1;
-        if self.locked % 1024 != 0 {
+        if !self.locked.is_multiple_of(1024) {
             return router.lock().unwrap();
         }
         let start = Instant::now();
         let guard = router.lock().unwrap();
-        self.nanos += start.elapsed().as_nanos() as u64;
+        self.nanos = self.nanos.saturating_add(u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX));
         self.samples += 1;
         guard
     }
@@ -353,12 +353,12 @@ impl Timing {
 
 // Reload under the writer lock so reconnects cannot leave stale session targets.
 pub(super) fn visit_locked(
-    routes: Option<&Routes>,
+    index: Option<&Routes>,
     router: &mut RouterState,
     topic: &str,
     mut deliver: impl FnMut(&mut RouterState, &Arc<str>, &Subscription) -> io::Result<()>,
 ) -> io::Result<()> {
-    if let Some(index) = routes {
+    if let Some(index) = index {
         index.visit_inner(topic, true, None, |name, sub, _| deliver(router, name, sub))?;
         return Ok(());
     }

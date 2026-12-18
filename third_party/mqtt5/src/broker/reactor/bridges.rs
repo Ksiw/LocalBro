@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 pub(super) fn spawn_bridges(
     local_addr: SocketAddr,
     bridges: Vec<BridgeConfig>,
-    stop: watch::Receiver<()>,
+    stop: &watch::Receiver<()>,
 ) -> JoinSet<()> {
     let mut tasks = JoinSet::new();
     for bridge in bridges {
@@ -87,9 +87,8 @@ impl Pipe {
                             | (BridgeDirection::In, false)
                     ) && super::matches_filter(&m.pattern, &pkt.topic_name)
                 });
-                self.pending = Some(pkt);
+                let pkt_ref = self.pending.insert(pkt);
                 if reversible {
-                    let pkt_ref = self.pending.as_ref().unwrap();
                     if seen_from_other.is_loop(pkt_ref).await {
                         self.pending = None;
                         continue;
@@ -147,13 +146,13 @@ async fn run_bridge(local_addr: SocketAddr, bridge: BridgeConfig, mut stop: watc
                     return;
                 }
                 tracing::info!(bridge = %bridge.name, "Bridge subscriptions active");
-                std::future::pending::<()>().await
+                std::future::pending::<()>().await;
             };
             tokio::select! {
-                _ = sub_fut => (),
-                _ = incoming.forward(&bridge, true, &local, &lp_out, &lp_in) => (),
-                _ = outgoing.forward(&bridge, false, &remote, &lp_in, &lp_out) => (),
-                _ = wait_for_disconnect(&local, &remote) => (),
+                () = sub_fut => (),
+                () = incoming.forward(&bridge, true, &local, &lp_out, &lp_in) => (),
+                () = outgoing.forward(&bridge, false, &remote, &lp_in, &lp_out) => (),
+                () = wait_for_disconnect(&local, &remote) => (),
             }
             if started.elapsed() >= MAX_BACKOFF {
                 backoff = INITIAL_BACKOFF;
@@ -161,7 +160,7 @@ async fn run_bridge(local_addr: SocketAddr, bridge: BridgeConfig, mut stop: watc
         };
         let stopping = tokio::select! {
             _ = stop.changed() => true,
-            _ = session => false,
+            () = session => false,
         };
         let _ = tokio::time::timeout(Duration::from_secs(3), async {
             tokio::join!(local.disconnect(), remote.disconnect())
@@ -173,7 +172,7 @@ async fn run_bridge(local_addr: SocketAddr, bridge: BridgeConfig, mut stop: watc
         tracing::warn!(bridge = %bridge.name, delay_secs = backoff.as_secs(), "Bridge reconnecting");
         tokio::select! {
             _ = stop.changed() => return,
-            _ = tokio::time::sleep(backoff) => (),
+            () = tokio::time::sleep(backoff) => (),
         }
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
@@ -213,8 +212,7 @@ async fn connect_clients(
                 .local_password
                 .as_deref()
                 .unwrap_or_default()
-                .as_bytes()
-                .to_vec(),
+                .as_bytes(),
         );
     }
     if let Err(e) = local_client
@@ -236,7 +234,7 @@ async fn connect_clients(
     if let Some(ref user) = bridge.username {
         opts = opts.with_credentials(
             user.clone(),
-            bridge.password.as_deref().unwrap_or("").as_bytes().to_vec(),
+            bridge.password.as_deref().unwrap_or("").as_bytes(),
         );
     }
 

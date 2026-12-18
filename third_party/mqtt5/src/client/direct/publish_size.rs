@@ -8,11 +8,11 @@ use crate::{QoS, Result};
 pub(super) fn publish_packet_size(publish: &PublishPacket) -> Result<usize> {
     if publish.qos == QoS::AtMostOnce
         && publish.properties.is_empty()
-        && publish.topic_name.len() <= usize::from(u16::MAX)
+        && u16::try_from(publish.topic_name.len()).is_ok()
     {
         let body_size = publish.body_encoded_size();
         if body_size <= VARIABLE_INT_MAX as usize {
-            return Ok(1 + encoded_variable_int_len(body_size as u32) + body_size);
+            return Ok(1 + encoded_variable_int_len(u32::try_from(body_size).expect("bounded MQTT length")) + body_size);
         }
     }
 

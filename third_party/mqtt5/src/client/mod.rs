@@ -434,8 +434,8 @@ impl MqttClient {
 
     /// Публикует несколько сообщений одним пакетом транспортной записи.
     ///
-    /// Когда все элементы используют QoS 0, TCP/TLS получают один `write_all`,
-    /// а WebSocket — один двоичный кадр. Для QoS 1/2 и специальных потоков QUIC
+    /// Когда все элементы используют `QoS` 0, TCP/TLS получают один `write_all`,
+    /// а WebSocket — один двоичный кадр. Для `QoS` 1/2 и специальных потоков QUIC
     /// используется прежний последовательный путь с подтверждениями.
     ///
     /// Пустой пакет завершается успешно без обращения к соединению.
@@ -459,6 +459,8 @@ impl MqttClient {
     }
 
     /// Сбрасывает накопленный буфер сетевого сокета
+    /// # Errors
+    /// The transport cannot flush queued data.
     pub async fn flush(&self) -> Result<()> {
         let inner = self.inner.read().await;
         if let Some(writer) = &inner.writer {
@@ -583,7 +585,7 @@ impl MqttClient {
         let callback_id = if dispatch_inline {
             inner
                 .callback_manager
-                .register_inline_with_id(&topic_filter, callback)?
+                .register_inline_with_id(&topic_filter, callback)
         } else {
             inner
                 .callback_manager

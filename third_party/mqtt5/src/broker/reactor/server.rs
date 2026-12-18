@@ -1,3 +1,7 @@
+use transport::TransportMode;
+/// # Errors
+/// The snapshot, listener or reactor cannot be initialized or run.
+#[expect(clippy::needless_pass_by_value, reason = "Preserve the public entry point taking an owned shutdown handle")]
 pub fn run_experiment(
     address: SocketAddr,
     count: usize,
@@ -59,7 +63,7 @@ pub fn run_experiment(
     serve(
         TcpListener::bind(address)?,
         count,
-        stopping,
+        &stopping,
         settings,
         snapshot,
         #[cfg(feature = "security-preparation")]
@@ -82,10 +86,12 @@ type SnapshotInput = (
     Duration,
 );
 
+#[cfg_attr(feature = "security-preparation", expect(clippy::too_many_arguments, reason = "Secure listeners add two optional startup parameters"))]
+#[expect(clippy::too_many_lines, reason = "Listener setup and worker shutdown share resource ownership")]
 fn serve(
     listener: TcpListener,
     count: usize,
-    stopping: Arc<AtomicBool>,
+    stopping: &AtomicBool,
     mut settings: Settings,
     snapshot: Option<SnapshotInput>,
     #[cfg(feature = "security-preparation")] auth: Option<Arc<security::AuthSystem>>,
@@ -98,7 +104,7 @@ fn serve(
     if count == 0 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    use transport::TransportMode;
+
     let address = listener.local_addr()?;
     let mut listeners = vec![(listener, TransportMode::Plain)];
     if let Some(ws) = settings.ws_listener.take() {
@@ -161,7 +167,7 @@ fn serve(
         let shared = Arc::clone(&shared);
         match thread::Builder::new()
             .name(format!("mqtt-mio-{index}"))
-            .spawn(move || worker(index, poll, receiver, shared))
+            .spawn(move || worker(index, poll, &receiver, &shared))
         {
             Ok(handle) => worker_threads.push(handle),
             Err(error) => {
@@ -197,7 +203,7 @@ fn serve(
                     if stream.set_nonblocking(true).is_err() || stream.set_nodelay(true).is_err() {
                         continue;
                     }
-                    shared.workers[next_worker % count].hand_off(stream, mode.clone(), &stopping);
+                    shared.workers[next_worker % count].hand_off(stream, mode.clone(), stopping);
                     next_worker = next_worker.wrapping_add(1);
                 }
                 Err(e)

@@ -65,7 +65,7 @@ impl Outgoing {
                     word.ack |= bit;
                 }
                 self.count += 1;
-                return Some((id & !63) | free.trailing_zeros() as u16);
+                return Some((id & !63) | u16::try_from(free.trailing_zeros()).ok()?);
             }
             id = (id | 63).wrapping_add(1).max(1);
         }

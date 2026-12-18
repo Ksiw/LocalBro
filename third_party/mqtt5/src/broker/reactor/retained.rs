@@ -96,7 +96,7 @@ fn now_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
-        .min(u128::from(u64::MAX)) as u64
+        .try_into().unwrap_or(u64::MAX)
 }
 fn encode(entries: &HashMap<String, RetainedMessage>) -> io::Result<Vec<u8>> {
     let now_inst = Instant::now();
@@ -111,7 +111,7 @@ fn encode(entries: &HashMap<String, RetainedMessage>) -> io::Result<Vec<u8>> {
         let exp_ms = match msg.expires_at {
             Some(exp) => {
                 let rem = exp.saturating_duration_since(now_inst).as_millis();
-                now_ms.saturating_add(rem.min(u128::from(u64::MAX)) as u64).max(1)
+                now_ms.saturating_add(u64::try_from(rem).unwrap_or(u64::MAX)).max(1)
             }
             None => 0,
         };

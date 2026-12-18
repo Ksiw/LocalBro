@@ -1,6 +1,6 @@
 //! One bit per distinct wildcard filter, shared by all its subscribers. Exact topics stay in the direct index.
 pub(super) use crate::broker::client_handler::packet_ids::PacketIds;
-use super::*;
+use super::{HashMap, Subscription, Arc, ClientId, RouterState, HashSet};
 
 #[derive(Default)]
 struct Level {
@@ -37,7 +37,7 @@ impl Block {
             block.names.push(Arc::clone(filter));
             let bit = 1u64 << index;
             let mut recipients = Vec::with_capacity(subs.len());
-            for sub in subs.iter() {
+            for sub in *subs {
                 let slot = *slots.entry(sub.client).or_insert_with(|| {
                     block.clients.push(ClientMask {
                         sub: sub.clone(),
@@ -333,11 +333,11 @@ mod selection_tests {
             ids.insert(id);
         }
         assert_eq!(ids.next_free(1), None);
-        ids.remove(&63);
+        ids.remove(63);
         assert_eq!(ids.next_free(64), Some(63));
-        ids.remove(&1024);
+        ids.remove(1024);
         assert_eq!(ids.next_free(64), Some(1024));
-        ids.remove(&65535);
+        ids.remove(65535);
         assert_eq!(ids.next_free(65534), Some(65535));
         assert_eq!(ids.next_free(1), Some(63));
         assert_eq!(ids.reserve(0), Some(63));

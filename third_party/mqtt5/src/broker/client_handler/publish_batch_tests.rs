@@ -103,14 +103,14 @@ async fn outbound_window_keeps_qos2_and_skips_occupied_ids_after_wrap() {
     }
     handler.send_routable_batch(&mut packets).await.unwrap();
     assert_eq!(handler.outbound_ids.len(), 2);
-    assert!(handler.outbound_ids.contains(&65535));
+    assert!(handler.outbound_ids.contains(65535));
     assert_eq!(handler.outbound_qos2.len(), 1);
     assert!(handler.outbound_qos2.contains_key(&1));
     handler
         .send_publish(PublishPacket::new("test", Bytes::new(), QoS::AtLeastOnce))
         .await
         .unwrap();
-    assert!(handler.outbound_ids.contains(&2));
+    assert!(handler.outbound_ids.contains(2));
     handler.handle_puback(&PubAckPacket::new(1)).await;
     assert_eq!(handler.outbound_ids.len(), 3);
     handler.handle_puback(&PubAckPacket::new(65535)).await;

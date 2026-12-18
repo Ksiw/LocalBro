@@ -591,7 +591,7 @@ impl ClientHandler {
 
     pub(super) async fn handle_puback(&mut self, puback: &PubAckPacket) {
         if !self.outbound_qos2.contains_key(&puback.packet_id)
-            && self.outbound_ids.remove(&puback.packet_id)
+            && self.outbound_ids.remove(puback.packet_id)
         {
             if self.should_persist_inflight() {
                 if let Some(ref storage) = self.storage {
@@ -695,7 +695,7 @@ impl ClientHandler {
 
     pub(super) async fn handle_pubcomp(&mut self, pubcomp: &PubCompPacket) {
         if self.outbound_qos2.remove(&pubcomp.packet_id).is_some() {
-            self.outbound_ids.remove(&pubcomp.packet_id);
+            self.outbound_ids.remove(pubcomp.packet_id);
             if self.should_persist_inflight() {
                 if let Some(ref storage) = self.storage {
                     if let Err(e) = storage

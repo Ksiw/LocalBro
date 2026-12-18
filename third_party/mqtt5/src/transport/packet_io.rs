@@ -14,7 +14,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 pub(crate) fn decode_packet_body_with_version<B: Buf>(
     packet_type: PacketType,
-    fixed_header: &FixedHeader,
+    fixed_header: FixedHeader,
     buf: &mut B,
     protocol_version: u8,
 ) -> Result<Packet> {
@@ -32,7 +32,7 @@ pub(crate) fn decode_packet_body_with_version<B: Buf>(
         }));
     }
 
-    Packet::decode_from_body_with_version(packet_type, fixed_header, buf, protocol_version)
+    Packet::decode_from_body_with_version(packet_type, &fixed_header, buf, protocol_version)
 }
 
 /// Extension trait for Transport to add packet I/O methods
@@ -127,7 +127,7 @@ pub trait PacketIo: Transport {
 
             let packet = decode_packet_body_with_version(
                 fixed_header.packet_type,
-                &fixed_header,
+                fixed_header,
                 &mut payload_buf,
                 protocol_version,
             )?;
@@ -259,7 +259,7 @@ impl PacketReader for OwnedReadHalf {
 
         decode_packet_body_with_version(
             fixed_header.packet_type,
-            &fixed_header,
+            fixed_header,
             &mut payload_buf,
             protocol_version,
         )
@@ -340,16 +340,21 @@ async fn fill_buf_at_least<T: Transport>(
     min_bytes: usize,
 ) -> Result<()> {
     while read_buf.len() < min_bytes {
-        let mut tmp = [0u8; 16384];
+        // Split off spare capacity so cancellation leaves the parser's bytes intact.
+        let mut tmp = read_buf.split_off(read_buf.len());
+        tmp.resize(16_384, 0);
         let n = transport.read(&mut tmp).await?;
         if n == 0 {
             return Err(MqttError::ClientClosed);
         }
-        read_buf.extend_from_slice(&tmp[..n]);
+        tmp.truncate(n);
+        read_buf.unsplit(tmp);
     }
     Ok(())
 }
 
+/// # Errors
+/// A complete header or packet has invalid MQTT encoding.
 pub fn try_parse_packet_from_buffer(
     read_buffer: &mut BytesMut,
     protocol_version: u8,
@@ -396,7 +401,7 @@ pub fn try_parse_packet_from_buffer(
 
     let packet = decode_packet_body_with_version(
         fixed_header.packet_type,
-        &fixed_header,
+        fixed_header,
         &mut body_slice,
         protocol_version,
     )?;
@@ -485,7 +490,7 @@ impl PacketReader for TlsReadHalf {
 
         decode_packet_body_with_version(
             fixed_header.packet_type,
-            &fixed_header,
+            fixed_header,
             &mut payload_buf,
             protocol_version,
         )
@@ -686,7 +691,7 @@ mod tests {
         let fixed_header = FixedHeader::decode(&mut encoded).unwrap();
 
         let decoded =
-            decode_packet_body_with_version(PacketType::UnsubAck, &fixed_header, &mut encoded, 4)
+            decode_packet_body_with_version(PacketType::UnsubAck, fixed_header, &mut encoded, 4)
                 .unwrap();
 
         let Packet::UnsubAck(unsuback) = decoded else {

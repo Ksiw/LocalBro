@@ -19,7 +19,7 @@ fn retained_v5_message_for_v311_subscriber_keeps_payload_without_property_length
     let fixed_header = FixedHeader::decode(&mut encoded).expect("decode fixed header");
 
     let decoded =
-        decode_packet_body_with_version(PacketType::Publish, &fixed_header, &mut encoded, 4)
+        decode_packet_body_with_version(PacketType::Publish, fixed_header, &mut encoded, 4)
             .expect("decode retained as MQTT 3.1.1");
     let Packet::Publish(publish) = decoded else {
         panic!("expected retained PUBLISH");

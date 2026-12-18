@@ -485,7 +485,7 @@ impl PacketReader for WebSocketReadHandle {
 
                 crate::transport::packet_io::decode_packet_body_with_version(
                     fixed_header.packet_type,
-                    &fixed_header,
+                    fixed_header,
                     &mut buf,
                     protocol_version,
                 )

@@ -24,8 +24,8 @@ impl Batches {
             extra: vec![0; count],
             spare: Vec::new(),
             queues: (0..count).map(|_| Vec::new()).collect(),
-            active: Default::default(),
-            required: Default::default(),
+            active: masks::Workers::default(),
+            required: masks::Workers::default(),
         }
     }
 
@@ -119,6 +119,7 @@ impl Batches {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep borrowed wire fields and mutable delivery state separate")]
 fn schedule_delivery(
     sub: &Subscription,
     topic: &Arc<str>,
@@ -170,6 +171,7 @@ fn schedule_delivery(
     Ok(())
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep borrowed wire fields and mutable delivery state separate")]
 fn route_to_subscriber(
     router: &mut RouterState,
     sub: &Subscription,
@@ -245,12 +247,12 @@ fn register_qos2(
     Ok(state == qos2::PublishResult::New)
 }
 
-/// Route opt-in QoS 2 deliveries. Transient recipients report completion from
+/// Route opt-in `QoS` 2 deliveries. Transient recipients report completion from
 /// their worker; persistent session queues are updated while holding router.
 fn remaining_expiry(deadline: Instant) -> u32 {
     let left = deadline.saturating_duration_since(Instant::now());
     // A fresh one-second lifetime must not immediately become zero.
-    (left.as_secs() + u64::from(left.subsec_nanos() != 0)).min(u64::from(u32::MAX)) as u32
+    u32::try_from(left.as_secs().saturating_add(u64::from(left.subsec_nanos() != 0))).unwrap_or(u32::MAX)
 }
 
 fn route_qos2_release(
@@ -402,7 +404,7 @@ fn drive_pending_qos2(client: &mut Client, id: ClientId, shared: &Shared) -> io:
         if !poll_qos2(client, id, shared, packet_id, false)? {
             return Ok(());
         }
-        client.queue(&[0x50, 2, (packet_id >> 8) as u8, packet_id as u8])?;
+        client.queue(&[0x50, 2, packet_id.to_be_bytes()[0], packet_id.to_be_bytes()[1]])?;
         client.pending_pubrec.pop_front();
     }
     client.serial_pubrec = false;
@@ -410,9 +412,9 @@ fn drive_pending_qos2(client: &mut Client, id: ClientId, shared: &Shared) -> io:
         if !poll_qos2(client, id, shared, packet_id, true)? {
             break;
         }
-        client.queue(&[0x70, 2, (packet_id >> 8) as u8, packet_id as u8])?;
+        client.queue(&[0x70, 2, packet_id.to_be_bytes()[0], packet_id.to_be_bytes()[1]])?;
         client.pending_qos2.pop_front();
-        client.pending_rel_ids.remove(&packet_id);
+        client.pending_rel_ids.remove(packet_id);
     }
     Ok(())
 }

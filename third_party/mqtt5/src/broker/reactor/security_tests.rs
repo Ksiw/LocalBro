@@ -24,7 +24,7 @@ fn bounded_queue_rejects_without_blocking_and_preserves_tickets() {
         drop(wake.wait_while(guard, |open| !*open).unwrap());
         (true, Some("alice".to_owned()))
     });
-    let pool = AuthPool::start(verifier, 1, 1).unwrap();
+    let pool = AuthPool::start(&verifier, 1, 1).unwrap();
     let (done_tx, done_rx) = mpsc::channel();
     for (token, generation) in [(10, 1), (11, 2)] {
         let done = done_tx.clone();

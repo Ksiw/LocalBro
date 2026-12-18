@@ -262,6 +262,8 @@ struct ClientSenders {
     direct: flume::Sender<RoutableMessage>,
 }
 
+type SubscriptionGroups = HashMap<String, Vec<Arc<Subscription>>>;
+
 impl MessageRouter {
     #[inline]
     fn try_send_direct(
@@ -270,13 +272,13 @@ impl MessageRouter {
         message: RoutableMessage,
     ) -> bool {
         let sequence = self.fanout_metrics.queued.fetch_add(1, Ordering::Relaxed);
-        let sampled = sequence % 64 == 0;
+        let sampled = sequence.is_multiple_of(64);
         let started = sampled.then(crate::time::Instant::now);
         let delivered = sender.try_send(message).is_ok();
         if delivered {
             if let Some(started) = started {
                 self.fanout_metrics.latency_total_ns.fetch_add(
-                    started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
                 self.fanout_metrics
@@ -480,6 +482,7 @@ impl MessageRouter {
         self
     }
 
+    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn update_echo_suppression_key(&self, key: Option<String>) {
         self.echo_suppression_key.store(key.map(Arc::new));
     }
@@ -865,6 +868,7 @@ impl MessageRouter {
         Ok(is_new)
     }
 
+    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn unsubscribe(
         &self,
         client_id: &str,
@@ -902,6 +906,7 @@ impl MessageRouter {
         res
     }
 
+    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn unsubscribe_by_flow(&self, client_id: &str, flow_id: u64) -> Vec<String> {
         let mut removed_filters = Vec::new();
 
@@ -909,7 +914,7 @@ impl MessageRouter {
             let _sub_guard = self.subscription_write_lock.lock();
             {
                 let mut exact = (**self.exact_subscriptions.load()).clone();
-                for (filter, subs) in exact.iter_mut() {
+                for (filter, subs) in &mut exact {
                     let before = subs.len();
                     subs.retain(|sub| {
                         !(sub.client_id == client_id && sub.flow_id == Some(flow_id))
@@ -924,7 +929,7 @@ impl MessageRouter {
 
             {
                 let mut wildcard = (**self.wildcard_subscriptions.load()).clone();
-                for (filter, subs) in wildcard.iter_mut() {
+                for (filter, subs) in &mut wildcard {
                     let before = subs.len();
                     subs.retain(|sub| {
                         !(sub.client_id == client_id && sub.flow_id == Some(flow_id))
@@ -1001,6 +1006,7 @@ impl MessageRouter {
             .await;
     }
 
+    #[expect(clippy::too_many_lines, reason = "Preserve the ordering of routing decisions and observer callbacks")]
     async fn route_message_internal(
         &self,
         publish: &PublishPacket,
@@ -1065,15 +1071,14 @@ impl MessageRouter {
                 .as_deref()
                 .filter(|mask| mask.protocol_version == publish.protocol_version)
             {
-                if !self
+                if self
                     .exact_subscriptions
                     .load()
-                    .contains_key(&publish.topic_name)
-                {
+                    .contains_key(&publish.topic_name) {
+                    false
+                } else {
                     self.deliver_fast_qos0(publish, &[], Some(root_mask.words.as_slice()));
                     true
-                } else {
-                    false
                 }
             } else {
                 false
@@ -1217,10 +1222,7 @@ impl MessageRouter {
         exact: &HashMap<String, Vec<Arc<Subscription>>>,
         wildcard: Vec<Arc<Subscription>>,
         topic_name: &str,
-    ) -> (
-        HashMap<String, Vec<Arc<Subscription>>>,
-        Vec<Arc<Subscription>>,
-    ) {
+    ) -> (SubscriptionGroups, Vec<Arc<Subscription>>) {
         let mut share_groups: HashMap<String, Vec<Arc<Subscription>>> = HashMap::new();
         let mut regular_subs: Vec<Arc<Subscription>> = Vec::new();
 
@@ -1485,7 +1487,6 @@ impl MessageRouter {
             } else {
                 debug!(client_id = %sub.client_id, "Client queue is full and storage is unavailable");
             }
-            return;
         } else if let Some(storage) = storage {
             if sub.qos != QoS::AtMostOnce {
                 let message = Self::prepare_message(publish, sub, sub.qos);
@@ -1515,6 +1516,7 @@ impl MessageRouter {
         self.clients.read().await.len()
     }
 
+    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn topic_count(&self) -> usize {
         let exact = self.exact_subscriptions.load();
         let wildcard = self.wildcard_subscriptions.load();
@@ -1528,6 +1530,7 @@ impl MessageRouter {
         self.retained_messages.read().await.len()
     }
 
+    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn subscription_count_for_client(&self, client_id: &str) -> usize {
         let exact = self.exact_subscriptions.load();
         let wildcard = self.wildcard_subscriptions.load();
@@ -1544,6 +1547,7 @@ impl MessageRouter {
         exact_count + wildcard_count
     }
 
+    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn has_subscription(&self, client_id: &str, topic_filter: &str) -> bool {
         let (actual_filter, _) = parse_shared_subscription(topic_filter);
         let subs_map = if Self::has_wildcards(actual_filter) {

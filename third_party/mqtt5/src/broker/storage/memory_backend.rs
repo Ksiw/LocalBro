@@ -46,6 +46,8 @@ impl MemoryBackend {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    /// # Errors
+    /// The retained snapshot cannot be loaded.
     pub async fn with_retained_snapshot(base_dir: &Path) -> Result<Self> {
         let (snapshot, messages) = RetainedSnapshot::load(&base_dir.join("retained")).await?;
         let mut backend = Self::new();
@@ -57,6 +59,8 @@ impl MemoryBackend {
         Ok(backend)
     }
 
+    /// # Errors
+    /// The retained snapshot cannot be written.
     pub async fn flush_retained(&self) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(snapshot) = &self.retained_snapshot {

@@ -190,7 +190,7 @@ impl ClientHandler {
             client_receive_maximum: 65535,
             server_receive_maximum,
             client_max_packet_size: None,
-            outbound_ids: Default::default(),
+            outbound_ids: packet_ids::PacketIds::default(),
             outbound_qos2: HashMap::new(),
             protocol_version: 5,
             write_buffer: BytesMut::with_capacity(4096),
@@ -551,7 +551,7 @@ impl ClientHandler {
     }
 
     async fn drain_outbound_batch(&mut self, first: Option<RoutableMessage>) -> Result<()> {
-        let Ok(first_message) = first.ok_or(()).or_else(|_| self.publish_rx.try_recv()) else {
+        let Ok(first_message) = first.ok_or(()).or_else(|()| self.publish_rx.try_recv()) else {
             return Ok(());
         };
         let mut messages = std::mem::take(&mut self.outbound_batch);

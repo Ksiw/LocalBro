@@ -14,9 +14,9 @@ impl PacketIds {
     fn bit(id: u16) -> (usize, u64) {
         ((id as usize >> 6) & 15, 1 << (id & 63))
     }
-    pub fn contains(&self, id: &u16) -> bool {
-        let (word, bit) = Self::bit(*id);
-        self.position(*id)
+    pub fn contains(&self, id: u16) -> bool {
+        let (word, bit) = Self::bit(id);
+        self.position(id)
             .is_ok_and(|i| self.pages[i].1[word] & bit != 0)
     }
     // Sequential allocation usually succeeds with a single page lookup.
@@ -45,7 +45,7 @@ impl PacketIds {
             let word = self.pages[index].1[(id as usize >> 6) & 15];
             let free = !word & (u64::MAX << (id & 63));
             if free != 0 {
-                return Some((id & !63) | free.trailing_zeros() as u16);
+                return Some((id & !63) | u16::try_from(free.trailing_zeros()).ok()?);
             }
             id = (id | 63).wrapping_add(1).max(1);
         }
@@ -64,11 +64,11 @@ impl PacketIds {
         self.count += 1;
         true
     }
-    pub fn remove(&mut self, id: &u16) -> bool {
-        let Ok(i) = self.position(*id) else {
+    pub fn remove(&mut self, id: u16) -> bool {
+        let Ok(i) = self.position(id) else {
             return false;
         };
-        let (word, bit) = Self::bit(*id);
+        let (word, bit) = Self::bit(id);
         let page = &mut self.pages[i].1;
         if page[word] & bit == 0 {
             return false;

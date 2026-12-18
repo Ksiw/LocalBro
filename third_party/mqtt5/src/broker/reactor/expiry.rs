@@ -1,5 +1,5 @@
 //! MQTT 5 session expiry is measured from disconnect using the monotonic clock.
-use super::*;
+use super::{varint_at, RouterState, Arc, Shared, discard_session, Instant, Duration};
 
 pub(super) fn disconnect(body: &[u8], original: u32) -> Result<u32, u8> {
     // A missing reason code means normal disconnection. Other properties

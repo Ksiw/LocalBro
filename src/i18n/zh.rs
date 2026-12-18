@@ -70,7 +70,7 @@ impl LangPack {
             chart_traffic_prefix: "流量".into(),
             about_lines: vec![
                 "  作者:     Ksiw (stewhiki@gmail.com)".into(),
-                "  许可证:   免费软件 (需保留署名)".into(),
+                format!("  许可证:   {}", env!("CARGO_PKG_LICENSE")),
                 "  第三方声明: 请见 THIRD_PARTY_NOTICES.txt (MIT / Apache-2.0 / BSD / ISC)".into(),
                 "  主项目: https://t.me/mqtt_control_rs".into(),
                 "".into(),

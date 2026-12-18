@@ -1,4 +1,4 @@
-//! MQTT 5 QoS acknowledgement tails. No properties are forwarded: Reason
+//! MQTT 5 `QoS` acknowledgement tails. No properties are forwarded: Reason
 //! String and User Property apply only to this hop.
 use super::{str_at, varint_at};
 

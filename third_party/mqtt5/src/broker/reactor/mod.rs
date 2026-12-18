@@ -6,6 +6,9 @@ mod fanout;
 mod outgoing;
 mod expiry;
 mod masks;
+mod maintenance;
+mod slots;
+use maintenance::Clients;
 mod pressure;
 #[allow(dead_code)]
 mod qos2;
@@ -28,7 +31,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const WAKE: Token = Token(0);
-/// Maximum MQTT packet size (16 MiB payload + 5-byte fixed header & VarInt).
+/// Maximum MQTT packet size (16 MiB payload + 5-byte fixed header & `VarInt`).
 const MAX_INPUT_BUFFER: usize = 16 * 1024 * 1024 + 5;
 /// Threshold above which idle per-connection buffers shrink back to save RAM.
 const LARGE_BUFFER: usize = 256 * 1024;
@@ -36,7 +39,7 @@ const LARGE_BUFFER: usize = 256 * 1024;
 const READ_SLICE: usize = 64 * 1024;
 /// Per-client outbound buffer cap (4 MiB) before slow-consumer backpressure triggers.
 const MAX_CLIENT_OUTPUT: usize = 4 * 1024 * 1024;
-/// Maximum in-flight QoS 1/2 deliveries (bounded by 16-bit MQTT Packet IDs).
+/// Maximum in-flight `QoS` 1/2 deliveries (bounded by 16-bit MQTT Packet IDs).
 const MAX_PENDING_DELIVERIES: usize = 65_535;
 /// Bounded cross-worker channel depth to apply backpressure without unbounded queueing.
 const WORK_QUEUE_CAPACITY: usize = 64;

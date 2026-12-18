@@ -568,7 +568,7 @@ impl PacketReader for RecvStream {
         let mut payload_buf = BytesMut::from(&payload[..]);
         let packet = crate::transport::packet_io::decode_packet_body_with_version(
             fixed_header.packet_type,
-            &fixed_header,
+            fixed_header,
             &mut payload_buf,
             protocol_version,
         )?;

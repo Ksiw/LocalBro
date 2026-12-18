@@ -1,4 +1,5 @@
 
+#[expect(clippy::too_many_lines, reason = "The CONNECT state machine must finish before packet dispatch")]
 fn handle_packet(
     client: &mut Client,
     id: ClientId,
@@ -129,13 +130,13 @@ fn handle_packet(
                 };
                 let reply = shared.workers[id.worker].sender.clone();
                 let wake = Arc::clone(&shared.workers[id.worker].wake);
-                client.auth_pending = Some(PendingConnect {
+                client.auth_pending = Some(Box::new(PendingConnect {
                     will,
                     ticket,
                     client_id,
                     clean,
                     keepalive,
-                });
+                }));
                 if auth
                     .pool
                     .submit(
