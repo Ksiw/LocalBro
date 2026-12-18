@@ -2,7 +2,7 @@
 
 # LocalBro
 
-**Fast standalone MQTT 5.0 / 3.1.1 broker with interactive TUI, built-in console, and background daemon**
+**High-performance MQTT 5.0 / 3.1.1 broker for single-board computers and embedded Linux systems**
 
 [![Protocol](https://img.shields.io/badge/MQTT-5.0%20%7C%203.1.1-blue?style=flat-square)](#features)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green?style=flat-square)](LICENSE-MIT)
@@ -36,6 +36,8 @@ Part of the **[MQTT Control RS](https://mqtt-control-rs.ru)** ecosystem · Open-
 ---
 
 ## English
+
+**LocalBro** runs on single-board computers, IoT gateways, PCs and servers. Run it as a background service and manage it from the terminal, locally or over SSH.
 
 ### Features
 
@@ -85,6 +87,14 @@ Linux release packages are built on Ubuntu 24.04 and target glibc 2.39 or newer.
 
 ### Quick Start
 
+1. Install LocalBro, open your terminal, and run `localbro` (this opens the control interface right in the terminal).
+2. Press `F4` (Settings):
+   - choose your language;
+   - select access mode: **Require auth** or **Anonymous access**;
+   - in network mode, make sure **Local network** is selected (not **Local only**) so devices on your LAN can connect.
+3. If you enabled authentication, press `F3` and add users.
+4. Return to `F4` and press **Start** — in the top-right corner you will see `[daemon] ● RUNNING`.
+
 ```bash
 # Open TUI (attaches to running daemon, or manages/starts it)
 localbro
@@ -115,22 +125,6 @@ cargo build --release --locked
 cargo test --locked
 ```
 
-### Performance comparison
-
-Delivered messages per second in a 180-second TCP test per QoS mode:
-
-| Broker | QoS 0 | QoS 1 | QoS 2 |
-|---|---:|---:|---:|
-| **LocalBro 0.7.18** | **4,121,614** | **1,024,306** | **585,300** |
-| FlashMQ | 4,519,222 | 855,816 | 508,306 |
-| Mochi MQTT 2.7.9 | 1,035,760 | 525,736 | 317,140 |
-| Rumqttd 0.20.0 | 71,631 | 533,776 | 461,988 |
-| NanoMQ 0.25.7 | 114,341 | 145,186 | 85,660 |
-| EMQX 5.8.6 | 329,637 | 105,232 | 69,126 |
-| Mosquitto 2.0.18 | 141,508 | 37,452 | 17,612 |
-
-The broker ran on an AMD Ryzen 7 7730U; the load generator ran on an Orange Pi 5 Max over 1 Gbps Ethernet. The workload used MQTT 3.1.1, 64 publisher/subscriber pairs, 16-byte payloads, and no authentication or disk persistence. FlashMQ QoS 0 reached the receiver/network limit and delivered fewer messages than published; configurations and delivery rates differ between brokers. Latency, CPU, memory, configuration details and limitations are documented in the [full Habr article](https://habr.com/ru/articles/1117110/). The load generator and reproduction script are available in [mqtt_bench_rs](https://github.com/Ksiw/mqtt-bench-rs).
-
 ### License & Contacts
 
 - **License:** Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
@@ -141,6 +135,8 @@ The broker ran on an AMD Ryzen 7 7730U; the load generator ran on an Orange Pi 5
 ---
 
 ## Русский
+
+**LocalBro — высокопроизводительный брокер MQTT 5.0 и 3.1.1 для одноплатных компьютеров и встраиваемых Linux-систем.** Он также работает на ПК и серверах. Брокер можно запустить как фоновую службу и управлять им из терминала локально или по SSH.
 
 ### Возможности
 
@@ -186,6 +182,14 @@ Linux-пакеты собираются на Ubuntu 24.04 и рассчитан�
 
 ### Быстрый старт
 
+1. Установите LocalBro, откройте терминал и выполните `localbro` (откроется интерфейс управления прямо в терминале).
+2. Нажмите `F4` (Настройки):
+   - выберите язык;
+   - выберите режим: **Требовать авторизацию** или **Анонимный доступ**;
+   - в режиме доступа убедитесь, что выбран **Local network** (а не **Local only**), чтобы к брокеру могли подключаться устройства из локальной сети.
+3. Если выбрали авторизацию — нажмите `F3` и добавьте пользователей.
+4. Снова перейдите на `F4` и нажмите **Старт** — справа вверху появится индикатор `[демон] ● RUNNING`.
+
 ```bash
 # Открыть TUI (подключается к демону или запускает/управляет им)
 localbro
@@ -215,22 +219,6 @@ localbro ctl shutdown
 cargo build --release --locked
 cargo test --locked
 ```
-
-### Сравнение производительности
-
-Доставлено сообщений в секунду при тестировании по TCP в течение 180 секунд на каждый режим QoS:
-
-| Broker | QoS 0 | QoS 1 | QoS 2 |
-|---|---:|---:|---:|
-| **LocalBro 0.7.18** | **4,121,614** | **1,024,306** | **585,300** |
-| FlashMQ | 4,519,222 | 855,816 | 508,306 |
-| Mochi MQTT 2.7.9 | 1,035,760 | 525,736 | 317,140 |
-| Rumqttd 0.20.0 | 71,631 | 533,776 | 461,988 |
-| NanoMQ 0.25.7 | 114,341 | 145,186 | 85,660 |
-| EMQX 5.8.6 | 329,637 | 105,232 | 69,126 |
-| Mosquitto 2.0.18 | 141,508 | 37,452 | 17,612 |
-
-Брокер работал на AMD Ryzen 7 7730U, генератор нагрузки — на Orange Pi 5 Max; сеть — Ethernet 1 Гбит/с. Нагрузка: MQTT 3.1.1, 64 пары издатель–подписчик, сообщения по 16 байт, без авторизации и дисковой персистентности. В тесте FlashMQ QoS 0 достигнут предел приёмника/сети, доставлено меньше сообщений, чем отправлено; конфигурации и доля доставки у брокеров различаются. Задержки, CPU, память, настройки и ограничения описаны в [статье на Хабре](https://habr.com/ru/articles/1117110/). Генератор нагрузки и скрипт воспроизведения доступны в [mqtt_bench_rs](https://github.com/Ksiw/mqtt-bench-rs).
 
 ### Лицензия и контакты
 
