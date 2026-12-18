@@ -1,3 +1,11 @@
+#![allow(
+    unknown_lints,
+    clippy::chunks_exact_to_as_chunks,
+    clippy::manual_assert_eq,
+    clippy::manual_checked_ops,
+    clippy::unused_async_trait_impl
+)]
+
 //! # Complete MQTT v5.0 Platform
 //!
 //! A complete MQTT v5.0 platform providing both high-performance async client library and full-featured broker implementation.
