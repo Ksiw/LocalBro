@@ -61,7 +61,7 @@ pub fn run_experiment(
     #[cfg(feature = "security-preparation")]
     let tls_address = tls_listener.as_ref().map(|(socket, _)| socket.local_addr()).transpose()?;
     serve(
-        TcpListener::bind(address)?,
+        bind_listener(address)?,
         count,
         &stopping,
         settings,
@@ -123,8 +123,14 @@ fn serve(
             "WSS requires TLS",
         ));
     }
-    for (listener, _) in &listeners {
+    let mut accept_poll = Poll::new()?;
+    let mut events = Events::with_capacity(listeners.len());
+    let mut sockets = Vec::with_capacity(listeners.len());
+    for (listener, mode) in listeners {
         listener.set_nonblocking(true)?;
+        let mut socket = mio::net::TcpListener::from_std(listener);
+        accept_poll.registry().register(&mut socket, Token(sockets.len()), Interest::READABLE)?;
+        sockets.push((socket, mode));
     }
     let mut polls = Vec::with_capacity(count);
     let mut receivers = Vec::with_capacity(count);
@@ -138,6 +144,7 @@ fn serve(
         workers.push(WorkerHandle {
             sender,
             wake,
+            connecting: AtomicUsize::new(0),
             depth: AtomicUsize::new(0),
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
@@ -196,15 +203,14 @@ fn serve(
         }
         // A busy listener must not starve other transports or shutdown.
         let mut accepted = false;
-        for (socket, mode) in &listeners {
+        for (socket, mode) in &sockets {
             match socket.accept() {
                 Ok((stream, _)) => {
                     accepted = true;
-                    if stream.set_nonblocking(true).is_err() || stream.set_nodelay(true).is_err() {
+                    if stream.set_nodelay(true).is_err() {
                         continue;
                     }
-                    shared.workers[next_worker % count].hand_off(stream, mode.clone(), stopping);
-                    next_worker = next_worker.wrapping_add(1);
+                    hand_off(&shared.workers, &mut next_worker, stream.into(), mode.clone(), stopping);
                 }
                 Err(e)
                     if matches!(
@@ -214,8 +220,15 @@ fn serve(
                 Err(e) => eprintln!("Mio accept: {e}"),
             }
         }
+        // Drain all listeners before waiting for another readiness edge.
+        // The timeout bounds shutdown latency when the server is idle.
         if !accepted {
-            thread::sleep(Duration::from_millis(10));
+            if let Err(error) = accept_poll.poll(&mut events, Some(Duration::from_millis(10))) {
+                if error.kind() != io::ErrorKind::Interrupted {
+                    result = Err(error);
+                    break;
+                }
+            }
         }
     }
     for worker in &shared.workers {
@@ -281,5 +294,74 @@ fn publish_sys_topics(shared: &Shared) {
                 props: None,
             },
         );
+    }
+}
+
+fn bind_listener(address: SocketAddr) -> io::Result<TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+
+    // Allow bursts of completed handshakes while the accept loop is busy.
+    const LISTEN_BACKLOG: i32 = 4096;
+    let socket = Socket::new(Domain::for_address(address), Type::STREAM, Some(Protocol::TCP))?;
+    #[cfg(not(windows))]
+    socket.set_reuse_address(true)?;
+    socket.bind(&address.into())?;
+    socket.listen(LISTEN_BACKLOG)?;
+    Ok(socket.into())
+}
+
+// Preserve round-robin order on ties. These are scheduling hints only:
+// try_send remains authoritative even when a worker drains during the scan.
+fn least_queued(workers: &[WorkerHandle], start: usize) -> usize {
+    let mut best = start;
+    let mut lowest = usize::MAX;
+    for offset in 0..workers.len() {
+        let index = (start + offset) % workers.len();
+        let worker = &workers[index];
+        let queued = worker.connecting.load(Ordering::Relaxed) + worker.depth.load(Ordering::Relaxed);
+        if queued < lowest {
+            best = index;
+            lowest = queued;
+            if lowest == 0 {
+                break;
+            }
+        }
+    }
+    best
+}
+
+// Only wait when every worker queue is full.
+fn hand_off(
+    workers: &[WorkerHandle],
+    next: &mut usize,
+    stream: std::net::TcpStream,
+    mode: TransportMode,
+    stopping: &AtomicBool,
+) {
+    let mut work = Work::Connect(stream, mode, Instant::now());
+    while !stopping.load(Ordering::Acquire) {
+        *next = least_queued(workers, *next);
+        for _ in 0..workers.len() {
+            let worker = &workers[*next];
+            *next = (*next + 1) % workers.len();
+            // Reserve before sending: the receiver can run before try_send returns.
+            worker.connecting.fetch_add(1, Ordering::Relaxed);
+            match worker.sender.try_send(work) {
+                Ok(()) => {
+                    worker.notify();
+                    return;
+                }
+                Err(mpsc::TrySendError::Full(pending)) => {
+                    worker.connecting.fetch_sub(1, Ordering::Relaxed);
+                    work = pending;
+                    worker.notify();
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    worker.connecting.fetch_sub(1, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(1));
     }
 }

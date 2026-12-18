@@ -1,5 +1,5 @@
 use super::{Arc, Subscription, HashMap, masks, Ordering, fanout, AtomicU64, RouterState, io, MAX_PENDING_DELIVERIES, Mutex, Instant, ClientId, matches_filter};
-use arc_swap::ArcSwap;
+use std::sync::{RwLock, atomic::AtomicBool};
 use std::hash::{BuildHasher, RandomState};
 
 struct Exact {
@@ -7,26 +7,18 @@ struct Exact {
     persistent: bool,
     subs: Arc<[Subscription]>,
 }
-type Shard = HashMap<Arc<str>, Arc<Exact>>;
 
-#[derive(Clone)]
-struct Snapshot {
-    shards: [Arc<Shard>; 64],
+#[derive(Default)]
+struct Index {
+    exact: HashMap<Arc<str>, Arc<Exact>>,
     masks: Option<Arc<masks::Masks>>,
-}
-
-impl Default for Snapshot {
-    fn default() -> Self {
-        Self {
-            shards: std::array::from_fn(|_| Arc::default()),
-            masks: None,
-        }
-    }
+    // A thread-local match can also depend on an absent exact subscription.
+    version: Arc<()>,
 }
 
 const CACHE_SIZE: usize = 256;
 struct Cached {
-    version: std::sync::Weak<Snapshot>,
+    version: std::sync::Weak<()>,
     name: Arc<str>,
     recipients: Arc<[Subscription]>,
     plan: Option<Arc<LastRoute>>,
@@ -72,6 +64,7 @@ impl RouteCache {
             cache.misses = 0;
             cache.generation = generation;
         }
+        cache.entries.retain(|route| !route.invalid.load(Ordering::Acquire));
         // Expand only on repeated misses at the current capacity. A change
         // of routing generation starts a fresh observation window.
         let window = match cache.misses {
@@ -104,7 +97,7 @@ impl RouteCache {
         }
         self.entries
             .iter()
-            .find(|r| r.name.as_bytes() == topic)
+            .find(|r| r.name.as_bytes() == topic && !r.invalid.load(Ordering::Acquire))
             .map(Arc::as_ref)
     }
 
@@ -114,6 +107,7 @@ impl RouteCache {
 }
 
 pub(super) struct LastRoute {
+    invalid: AtomicBool,
     pub(super) name: Arc<str>,
     pub(super) subs: Arc<[Subscription]>,
     pub(super) completions: [usize; 2],
@@ -144,6 +138,7 @@ impl LastRoute {
             }
         }
         Self {
+            invalid: AtomicBool::new(false),
             completions: if groups.is_empty() {
                 [
                     qos1_ends.count_ones() as usize,
@@ -165,27 +160,27 @@ impl LastRoute {
 pub(super) struct Routes {
     generation: AtomicU64,
     hash: RandomState,
-    current: ArcSwap<Snapshot>,
+    index: RwLock<Index>,
 }
 
 impl Routes {
-    fn shard(&self, topic: &str) -> usize {
-        usize::from(self.hash.hash_one(topic).to_le_bytes()[0] % 64)
-    }
-
-    // Writers hold the router mutex. Publish all affected filters together.
-    pub fn update<'a>(&self, router: &RouterState, filters: impl Iterator<Item = &'a str>) {
-        let mut next = None;
+    // Writers hold the router mutex. Readers release this lock before scheduling.
+    pub fn update<'a>(&self, router: &RouterState, mut filters: impl Iterator<Item = &'a str>) {
+        let Some(first) = filters.next() else { return };
+        let mut index = self.index.write().unwrap();
         let mut changes = Vec::new();
-        for filter in filters {
-            let snapshot = next.get_or_insert_with(|| (**self.current.load()).clone());
+        for filter in std::iter::once(first).chain(filters) {
             if filter.contains(['+', '#']) {
                 changes.push(filter);
                 continue;
             }
-            let shard = Arc::make_mut(&mut snapshot.shards[self.shard(filter)]);
+            if let Some(old) = index.exact.remove(filter) {
+                if let Some(plan) = old.plan.get() {
+                    plan.invalid.store(true, Ordering::Release);
+                }
+            }
             if let Some((topic, subs)) = router.subscriptions.get_key_value(filter) {
-                shard.insert(
+                index.exact.insert(
                     topic.clone(),
                     Arc::new(Exact {
                         plan: std::sync::OnceLock::new(),
@@ -193,22 +188,17 @@ impl Routes {
                         subs: Arc::from(subs.as_slice()),
                     }),
                 );
-            } else {
-                shard.remove(filter);
             }
         }
-        if let Some(mut snapshot) = next {
-            if !changes.is_empty() {
-                snapshot.masks = if router.wildcard_filters != 0 {
-                    let mut masks = snapshot.masks.take().unwrap_or_default();
-                    Arc::make_mut(&mut masks).update(router, &changes);
-                    Some(masks)
-                } else {
-                    None
-                };
+        // Combined exact + wildcard matches are not owned by a single Exact.
+        if !changes.is_empty() || index.masks.is_some() {
+            if router.wildcard_filters == 0 {
+                index.masks = None;
+            } else if !changes.is_empty() {
+                let masks = index.masks.get_or_insert_with(Arc::default);
+                Arc::make_mut(masks).update(router, &changes);
             }
-            self.current.store(Arc::new(snapshot));
-            // Publish invalidation before the writer releases the router lock.
+            index.version = Arc::new(());
             self.generation.fetch_add(1, Ordering::Release);
         }
     }
@@ -240,30 +230,30 @@ impl Routes {
         last: Option<&mut Option<RouteCache>>,
         mut schedule: impl FnMut(&Arc<str>, &Subscription, usize) -> io::Result<()>,
     ) -> io::Result<bool> {
-        // Read before loading the snapshot. A racing update can only leave
-        // an older generation in the cache, never relabel stale recipients.
-        let generation = self.generation.load(Ordering::Acquire);
         if let Some(cache) = last.as_deref().and_then(Option::as_ref) {
-            if let Some(route) = cache.find(generation, topic.as_bytes()) {
+            if let Some(route) = self.cached_publish(cache, topic.as_bytes()) {
                 for sub in route.subs.iter() {
                     schedule(&route.name, sub, route.subs.len())?;
                 }
                 return Ok(true);
             }
         }
-        let snapshot = self.current.load();
-        let exact = match snapshot.shards[self.shard(topic)].get_key_value(topic) {
-            Some((_, entry)) if !locked && entry.persistent => return Ok(false),
-            Some((name, entry)) => Some((name, entry)),
-            None => None,
-        };
-        if let Some(masks) = &snapshot.masks {
+        let index = self.index.read().unwrap();
+        let generation = self.generation.load(Ordering::Acquire);
+        let exact = index.exact.get_key_value(topic);
+        if !locked && exact.is_some_and(|(_, entry)| entry.persistent) {
+            return Ok(false);
+        }
+        if let Some(masks) = index.masks.clone() {
+            let version = index.version.clone();
+            let exact = exact.map(|(name, entry)| (name.clone(), entry.clone()));
+            drop(index);
             let slot = usize::try_from(self.hash.hash_one(topic) % CACHE_SIZE as u64).unwrap_or_default();
             let (name, recipients, plan) = CACHE.with(|cache| {
                 let mut cache = cache.borrow_mut();
                 let entry = &mut cache[slot];
                 if let Some(cached) = entry {
-                    if cached.version.as_ptr() == Arc::as_ptr(&snapshot) && &*cached.name == topic {
+                    if cached.version.as_ptr() == Arc::as_ptr(&version) && &*cached.name == topic {
                         return (
                             cached.name.clone(),
                             cached.recipients.clone(),
@@ -271,7 +261,7 @@ impl Routes {
                         );
                     }
                 }
-                let (name, subs) = exact.map_or_else(
+                let (name, subs) = exact.as_ref().map_or_else(
                     || (Arc::from(topic), &[][..]),
                     |(name, entry)| (name.clone(), entry.subs.as_ref()),
                 );
@@ -284,7 +274,7 @@ impl Routes {
                 // A weak reference pins the allocation identity, not the old route table.
                 if name.len() <= 1024 && recipients.len() <= 128 {
                     *entry = Some(Cached {
-                        version: Arc::downgrade(&snapshot),
+                        version: Arc::downgrade(&version),
                         name: name.clone(),
                         recipients: recipients.clone(),
                         plan: plan.clone(),
@@ -309,7 +299,9 @@ impl Routes {
                 schedule(&name, sub, recipients.len())?;
             }
         } else if let Some((name, entry)) = exact {
-            let subs = &entry.subs;
+            // Install the plan under the read lock so removal cannot miss it.
+            let subs = entry.subs.clone();
+            let name = name.clone();
             if let Some(slot) = last {
                 if name.len() <= 1024 && subs.len() <= MAX_PENDING_DELIVERIES {
                     let plan = entry
@@ -318,8 +310,9 @@ impl Routes {
                     RouteCache::insert(slot, generation, plan.clone());
                 }
             }
+            drop(index);
             for sub in subs.iter() {
-                schedule(name, sub, subs.len())?;
+                schedule(&name, sub, subs.len())?;
             }
         }
         Ok(true)

@@ -157,6 +157,7 @@ mod tests {
             workers: vec![WorkerHandle {
                 sender,
                 wake,
+                connecting: AtomicUsize::new(0),
                 depth: AtomicUsize::new(0),
                 notified: AtomicBool::new(false),
                 retry_will: AtomicBool::new(false),

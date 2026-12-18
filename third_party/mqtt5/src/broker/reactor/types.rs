@@ -417,7 +417,7 @@ struct RouterState {
 
 enum Work {
     Shutdown,
-    Connect(std::net::TcpStream, transport::TransportMode),
+    Connect(std::net::TcpStream, transport::TransportMode, Instant),
     Deliver(Vec<Delivery>),
     Disconnect(usize),
     #[cfg(feature = "security-preparation")]
@@ -430,31 +430,10 @@ struct WorkerHandle {
     notified: AtomicBool,
     retry_will: AtomicBool,
     retry_qos2: AtomicBool,
+    connecting: AtomicUsize,
     depth: AtomicUsize,
     sender: mpsc::SyncSender<Work>,
     wake: Arc<Waker>,
-}
-
-impl WorkerHandle {
-    // Only the dedicated listener may wait for a slot. A full worker queue
-    // must not silently discard an already accepted TCP connection.
-    fn hand_off(&self, stream: std::net::TcpStream, mode: transport::TransportMode, stopping: &AtomicBool) {
-        let mut work = Work::Connect(stream, mode);
-        while !stopping.load(Ordering::Acquire) {
-            match self.sender.try_send(work) {
-                Ok(()) => {
-                    self.notify();
-                    return;
-                }
-                Err(mpsc::TrySendError::Full(pending)) => {
-                    work = pending;
-                    self.notify();
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(mpsc::TrySendError::Disconnected(_)) => return,
-            }
-        }
-    }
 }
 
 struct Shared {

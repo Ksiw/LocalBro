@@ -101,6 +101,7 @@ fn serial_qos2_retries_only_the_target_that_did_not_fit() {
         workers: vec![WorkerHandle {
             sender,
             wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
+            connecting: AtomicUsize::new(0),
             depth: AtomicUsize::new(0),
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
@@ -196,6 +197,7 @@ fn full_worker_retries_once_without_early_puback_or_pubrec() {
             workers: vec![WorkerHandle {
                 sender,
                 wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
+                connecting: AtomicUsize::new(0),
                 depth: AtomicUsize::new(0),
                 notified: AtomicBool::new(false),
                 retry_will: AtomicBool::new(false),
@@ -236,24 +238,70 @@ fn full_worker_retries_once_without_early_puback_or_pubrec() {
     }
 }
 
+fn accept_target(poll: &Poll, sender: mpsc::SyncSender<Work>) -> WorkerHandle {
+    WorkerHandle {
+        sender,
+        wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
+        connecting: AtomicUsize::new(0),
+        depth: AtomicUsize::new(0),
+        notified: AtomicBool::new(false),
+        retry_will: AtomicBool::new(false),
+        retry_qos2: AtomicBool::new(false),
+    }
+}
+
+#[test]
+fn connection_selection_balances_both_queues_and_rotates_ties() {
+    let polls = [Poll::new().unwrap(), Poll::new().unwrap()];
+    let workers = polls.each_ref().map(|poll| accept_target(poll, mpsc::sync_channel(1).0));
+    assert_eq!(least_queued(&workers, 1), 1);
+    workers[1].connecting.store(1, Ordering::Relaxed);
+    assert_eq!(least_queued(&workers, 1), 0);
+    workers[0].depth.store(2, Ordering::Relaxed);
+    assert_eq!(least_queued(&workers, 0), 1);
+    workers[1].depth.store(1, Ordering::Relaxed);
+    assert_eq!(least_queued(&workers, 0), 0);
+}
+
+#[test]
+fn accepted_connection_skips_full_worker() {
+    let poll = Poll::new().unwrap();
+    let other = Poll::new().unwrap();
+    let (busy, backlog) = mpsc::sync_channel(1);
+    let (free, receiver) = mpsc::sync_channel(1);
+    busy.send(Work::Disconnect(5)).unwrap();
+    let workers = [accept_target(&poll, busy), accept_target(&other, free)];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (socket, _) = listener.accept().unwrap();
+    let stopping = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&stopping);
+    let sender = thread::spawn(move || {
+        hand_off(&workers, &mut 0, socket, TransportMode::Plain, &stop);
+    });
+    let received = receiver.recv_timeout(Duration::from_secs(2));
+    stopping.store(true, Ordering::Release);
+    sender.join().unwrap();
+    assert!(matches!(backlog.try_recv(), Ok(Work::Disconnect(5))));
+    let Work::Connect(socket, _, _) = received.unwrap() else {
+        panic!("expected connection");
+    };
+    assert_eq!(socket.peer_addr().unwrap(), peer.local_addr().unwrap());
+}
+
 #[test]
 fn accepted_connection_survives_full_worker_queue() {
     let poll = Poll::new().unwrap();
     let (sender, receiver) = mpsc::sync_channel(1);
     sender.send(Work::Disconnect(5)).unwrap();
-    let target = WorkerHandle {
-        sender,
-        wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
-        depth: AtomicUsize::new(0),
-        notified: AtomicBool::new(false),
-        retry_will: AtomicBool::new(false),
-        retry_qos2: AtomicBool::new(false),
-    };
+    let target = accept_target(&poll, sender);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (socket, _) = listener.accept().unwrap();
     let sender_thread = thread::spawn(move || {
-        target.hand_off(
+        hand_off(
+            &[target],
+            &mut 0,
             socket,
             transport::TransportMode::Plain,
             &AtomicBool::new(false),
@@ -265,7 +313,7 @@ fn accepted_connection_survives_full_worker_queue() {
         .unwrap();
     assert!(events.iter().any(|e| e.token() == WAKE));
     assert!(matches!(receiver.recv().unwrap(), Work::Disconnect(5)));
-    let Work::Connect(received, _) = receiver.recv_timeout(Duration::from_secs(2)).unwrap() else {
+    let Work::Connect(received, _, _) = receiver.recv_timeout(Duration::from_secs(2)).unwrap() else {
         panic!("expected connection");
     };
     assert_eq!(received.peer_addr().unwrap(), peer.local_addr().unwrap());

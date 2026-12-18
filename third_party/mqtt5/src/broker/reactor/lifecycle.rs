@@ -189,7 +189,7 @@ impl MioBroker {
     pub fn bind(config: BrokerConfig) -> Result<Self, BindError> {
         Self::validate(&config).map_err(BindError::Config)?;
         let address = config.bind_addresses[0];
-        let listener = TcpListener::bind(address).map_err(|source| BindError::Io {
+        let listener = super::bind_listener(address).map_err(|source| BindError::Io {
             addr: address,
             source,
         })?;
@@ -199,7 +199,7 @@ impl MioBroker {
             .as_ref()
             .map(|tls| {
                 let addr = tls.bind_addresses[0];
-                TcpListener::bind(addr).map_err(|source| BindError::Io { addr, source })
+                super::bind_listener(addr).map_err(|source| BindError::Io { addr, source })
             })
             .transpose()?;
         let stats = Arc::new(BrokerStats::new());
@@ -207,13 +207,13 @@ impl MioBroker {
             .websocket_config
             .as_ref()
             .and_then(|ws| ws.bind_addresses.first().copied())
-            .map(|addr| TcpListener::bind(addr).map_err(|source| BindError::Io { addr, source }))
+            .map(|addr| super::bind_listener(addr).map_err(|source| BindError::Io { addr, source }))
             .transpose()?;
         let secure_websocket = config
             .websocket_tls_config
             .as_ref()
             .and_then(|ws| ws.bind_addresses.first().copied())
-            .map(|addr| TcpListener::bind(addr).map_err(|source| BindError::Io { addr, source }))
+            .map(|addr| super::bind_listener(addr).map_err(|source| BindError::Io { addr, source }))
             .transpose()?;
         let snapshot_dir = config
             .storage_config

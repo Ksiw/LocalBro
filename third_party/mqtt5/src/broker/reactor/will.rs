@@ -390,6 +390,7 @@ fn full_worker_retries_wills_in_order_without_repeating_accepted_batches() {
         workers: vec![WorkerHandle {
             sender,
             wake: Arc::new(Waker::new(poll.registry(), WAKE).unwrap()),
+            connecting: AtomicUsize::new(0),
             depth: AtomicUsize::new(0),
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),

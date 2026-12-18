@@ -137,6 +137,35 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_exact_update_preserves_cached_plan_until_wildcard_change() {
+        let mut router = RouterState::default();
+        let index = routes::Routes::default();
+        let mut last = None;
+        router.subscriptions.insert(Arc::from("a"), vec![sub(1, 1)]);
+        index.update(&router, std::iter::once("a"));
+        index.visit_inner("a", false, Some(&mut last), |_, _, _| Ok(())).unwrap();
+        let cache = last.as_ref().unwrap();
+        router.subscriptions.insert(Arc::from("b"), vec![sub(2, 0)]);
+        index.update(&router, std::iter::once("b"));
+        assert!(index.cached_publish(cache, b"a").is_some());
+        router.wildcard_filters = 1;
+        router.subscriptions.insert(Arc::from("#"), vec![sub(3, 0)]);
+        index.update(&router, std::iter::once("#"));
+        assert!(index.cached_publish(cache, b"a").is_none());
+        let mut tokens = Vec::new();
+        index.visit_inner("a", false, Some(&mut last), |_, s, _| {
+            tokens.push(s.client.token);
+            Ok(())
+        }).unwrap();
+        tokens.sort_unstable();
+        assert_eq!(tokens, [1, 3]);
+        router.wildcard_filters = 0;
+        router.subscriptions.remove("#");
+        index.update(&router, std::iter::once("#"));
+        assert!(index.cached_publish(last.as_ref().unwrap(), b"a").is_none());
+    }
+
+    #[test]
     fn last_exact_route_invalidates_on_replacement_removal_and_topic_change() {
         let mut router = RouterState::default();
         let index = routes::Routes::default();

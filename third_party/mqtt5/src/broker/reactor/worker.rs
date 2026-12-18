@@ -1,4 +1,30 @@
+#[derive(Default)]
+struct AcceptTiming {
+    count: u64,
+    total: Duration,
+    max: Duration,
+}
+
+impl AcceptTiming {
+    fn record(&mut self, queued: Instant) {
+        let wait = queued.elapsed();
+        self.count += 1;
+        self.total += wait;
+        self.max = self.max.max(wait);
+    }
+
+    fn report(&self, worker: usize) {
+        if self.count > 0 {
+            eprintln!(
+                "accept: worker={worker} count={} mean_us={} max_us={}",
+                self.count, self.total.as_micros() / u128::from(self.count), self.max.as_micros()
+            );
+        }
+    }
+}
+
 struct WorkerState {
+    accept_timing: AcceptTiming,
     clients: Clients,
     batches: Batches,
     touched: Vec<usize>,
@@ -14,6 +40,7 @@ fn worker(
     shared: &Shared,
 ) -> io::Result<()> {
     let mut state = WorkerState {
+        accept_timing: AcceptTiming::default(),
         clients: Clients::new(),
         batches: Batches::new(shared.workers.len()),
         touched: Vec::new(),
@@ -99,12 +126,15 @@ impl WorkerState {
         while let Ok(work) = receiver.try_recv() {
             match work {
                 Work::Shutdown => {
+                    self.accept_timing.report(index);
                     for client in self.clients.entries.values() {
                         shared.metrics.account(client);
                     }
                     return Ok(std::ops::ControlFlow::Break(()));
                 }
-                Work::Connect(stream, mode) => {
+                Work::Connect(stream, mode, queued) => {
+                    shared.workers[index].connecting.fetch_sub(1, Ordering::Relaxed);
+                    self.accept_timing.record(queued);
                     let stream = TcpStream::from_std(stream);
                     let websocket = mode.is_websocket();
                     match transport::Transport::new(stream, mode) {
@@ -398,7 +428,7 @@ impl WorkerState {
         }
         if !self.batches.queues[index].is_empty() {
             dispatch(
-                (!dead && !client.pending_pubrec.is_empty()).then_some(token),
+                (!dead).then_some(token),
                 &mut self.batches.queues[index],
                 &mut self.touched,
                 index,

@@ -125,7 +125,7 @@ pub(crate) fn listener_from_environment(
     let config = runtime
         .block_on(prepare_tls(&config))
         .map_err(io::Error::other)?;
-    let listener = std::net::TcpListener::bind(address)?;
+    let listener = super::bind_listener(address)?;
     listener.set_nonblocking(true)?;
     Ok(Some((listener, std::sync::Arc::new(config))))
 }
