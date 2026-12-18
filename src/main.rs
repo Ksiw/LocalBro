@@ -372,7 +372,7 @@ mod tests {
         let built = build_mqtt5_config(&cfg, &dir, &crate::i18n::ConsoleText::default())
             .expect("valid default config");
         assert_eq!(built.bind_addresses.len(), 1);
-        assert_eq!(built.bind_addresses[0].to_string(), "127.0.0.1:1883");
+        assert_eq!(built.bind_addresses[0].to_string(), "0.0.0.0:1883");
         assert_eq!(built.storage_config.base_dir, dir.join("storage"));
         let _ = std::fs::remove_dir_all(&dir);
     }
