@@ -62,14 +62,11 @@ jobs:
         run: |
           sudo dpkg -i dist/*_amd64.deb
           test "$(sudo stat -c '%U:%a' /var/lib/localbro/broker.json)" = "localbro:600"
-          if systemctl is-active --quiet localbro.service; then
-            echo "A fresh package install must leave the service stopped" >&2
-            exit 1
-          fi
+          systemctl is-enabled --quiet localbro.service
+          systemctl is-active --quiet localbro.service
           trap 'sudo systemctl stop localbro.service' EXIT
-          sudo systemctl start localbro.service
           for attempt in {1..30}; do
-            if ss -ltnH 'sport = :1883' | awk '{print $4}' | grep -Fxq '127.0.0.1:1883'; then
+            if ss -ltnH 'sport = :1883' | awk '{print $4}' | grep -Fxq '0.0.0.0:1883'; then
               test "$(sudo systemctl show localbro.service --property=User --value)" = "localbro"
               localbro ctl status
               python3 scripts/check_package_tui.py 1883

@@ -134,7 +134,7 @@ main() {
 
     say ""
     say "LocalBro installed successfully."
-    say "Run 'localbro' to open the TUI, or 'sudo systemctl enable --now localbro.service' to run it as a background service."
+    say "Run 'localbro' to open the TUI. On systemd, a fresh installation starts the background service automatically."
 }
 
 main "$@"
