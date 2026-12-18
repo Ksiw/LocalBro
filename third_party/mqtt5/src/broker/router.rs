@@ -478,7 +478,6 @@ impl MessageRouter {
         self
     }
 
-    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub async fn update_echo_suppression_key(&self, key: Option<String>) {
         self.echo_suppression_key.store(key.map(Arc::new));
     }
@@ -864,7 +863,6 @@ impl MessageRouter {
         Ok(is_new)
     }
 
-    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub fn unsubscribe(
         &self,
         client_id: &str,
@@ -902,7 +900,6 @@ impl MessageRouter {
         std::future::ready(res)
     }
 
-    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub fn unsubscribe_by_flow(&self, client_id: &str, flow_id: u64) -> impl std::future::Future<Output = Vec<String>> {
         let mut removed_filters = Vec::new();
 
@@ -1512,7 +1509,6 @@ impl MessageRouter {
         self.clients.read().await.len()
     }
 
-    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub fn topic_count(&self) -> impl std::future::Future<Output = usize> {
         let exact = self.exact_subscriptions.load();
         let wildcard = self.wildcard_subscriptions.load();
@@ -1526,7 +1522,6 @@ impl MessageRouter {
         self.retained_messages.read().await.len()
     }
 
-    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub fn subscription_count_for_client(&self, client_id: &str) -> impl std::future::Future<Output = usize> {
         let exact = self.exact_subscriptions.load();
         let wildcard = self.wildcard_subscriptions.load();
@@ -1543,7 +1538,6 @@ impl MessageRouter {
         std::future::ready(exact_count + wildcard_count)
     }
 
-    #[expect(clippy::unused_async, reason = "Keep the public async router API compatible with existing callers")]
     pub fn has_subscription(&self, client_id: &str, topic_filter: &str) -> impl std::future::Future<Output = bool> {
         let (actual_filter, _) = parse_shared_subscription(topic_filter);
         let subs_map = if Self::has_wildcards(actual_filter) {
