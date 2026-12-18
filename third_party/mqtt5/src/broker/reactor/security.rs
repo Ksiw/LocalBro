@@ -286,7 +286,7 @@ impl AuthPool {
                     // Passwords are binary on the wire. The existing store
                     // hashes UTF-8 text; never repair invalid bytes into a
                     // different accepted password via lossy conversion.
-                    let accepted = std::str::from_utf8(password).ok().is_some_and(|password| {
+                    let accepted = std::str::from_utf8(password).is_ok_and(|password| {
                         provider
                             .password_provider()
                             .verify_user_password_blocking(user, password)
@@ -448,12 +448,21 @@ impl AuthSystem {
 
     pub(crate) fn ticket(&self, client: super::ClientId) -> std::io::Result<AuthTicket> {
         use std::sync::atomic::Ordering;
-        let request_generation = self
-            .next_generation
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                value.checked_add(1)
-            })
-            .map_err(|_| std::io::Error::other("auth generation exhausted"))?;
+        let mut cur = self.next_generation.load(Ordering::Relaxed);
+        let request_generation = loop {
+            let next = cur
+                .checked_add(1)
+                .ok_or_else(|| std::io::Error::other("auth generation exhausted"))?;
+            match self.next_generation.compare_exchange_weak(
+                cur,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break cur,
+                Err(actual) => cur = actual,
+            }
+        };
         Ok(AuthTicket {
             client,
             request_generation,

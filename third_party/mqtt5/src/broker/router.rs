@@ -478,8 +478,9 @@ impl MessageRouter {
         self
     }
 
-    pub async fn update_echo_suppression_key(&self, key: Option<String>) {
+    pub fn update_echo_suppression_key(&self, key: Option<String>) -> impl std::future::Future<Output = ()> {
         self.echo_suppression_key.store(key.map(Arc::new));
+        std::future::ready(())
     }
 
     #[must_use]
