@@ -450,7 +450,7 @@ impl AuthSystem {
         use std::sync::atomic::Ordering;
         let request_generation = self
             .next_generation
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .map_err(|_| std::io::Error::other("auth generation exhausted"))?;
