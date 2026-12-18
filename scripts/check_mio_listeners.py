@@ -82,7 +82,7 @@ def run(binary, root, ws, mtls=False):
                             with anonymous.wrap_socket(raw, server_hostname="localhost") as tls:
                                 tls.sendall(CONNECT + b"X" if port == ports[2] else b"GET /mqtt HTTP/1.1\r\n")
                                 assert not tls.recv(1), "missing client certificate accepted"
-                        except (ssl.SSLError, ConnectionResetError):
+                        except (ssl.SSLError, ConnectionResetError, BrokenPipeError):
                             pass
             # Stop while both TLS and WebSocket upgrade are incomplete.
             peers.enter_context(socket.create_connection((HOST, ports[2]), timeout=2))
