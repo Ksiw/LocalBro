@@ -37,7 +37,9 @@ Part of the **[MQTT Control RS](https://mqtt-control-rs.ru)** ecosystem · Open-
 
 ## English
 
-**LocalBro** runs on single-board computers, IoT gateways, PCs and servers. Run it as a background service and manage it from the terminal, locally or over SSH.
+**LocalBro** is a high-performance MQTT broker supporting MQTT 5.0 and 3.1.1. Optimized for single-board computers and embedded systems, it combines low resource usage with high throughput on platforms ranging from compact ARM devices to servers.
+
+The built-in terminal user interface (TUI) lets you configure the broker, manage users and monitor activity in real time, locally or over SSH.
 
 ### Features
 
@@ -103,26 +105,6 @@ If the port is already in use, open settings with `F4`, change the MQTT port, sa
 
 When the status shows **RUNNING**, connect your MQTT client to the broker’s IP address on port `1883` (default). On the same computer, use `127.0.0.1`.
 
-#### Command-line reference
-
-```bash
-# Open the control panel
-localbro
-
-# Attach TUI strictly to an already running daemon
-localbro --attach
-
-# Run background daemon only
-localbro --headless
-
-# Control running daemon via CLI
-localbro ctl status
-localbro ctl stats --json
-
-# Stop the daemon
-localbro ctl shutdown
-```
-
 | Shortcut / Button | Action |
 |---|---|
 | `F1` .. `F6` | Switch tabs (mouse clicks supported) |
@@ -148,7 +130,9 @@ cargo test --locked
 
 ## Русский
 
-**LocalBro — высокопроизводительный брокер MQTT 5.0 и 3.1.1 для одноплатных компьютеров и встраиваемых Linux-систем.** Он также работает на ПК и серверах. Брокер можно запустить как фоновую службу и управлять им из терминала локально или по SSH.
+**LocalBro** — высокопроизводительный MQTT-брокер с поддержкой MQTT 5.0 и 3.1.1, оптимизированный для одноплатных компьютеров и встраиваемых систем. Низкие требования к ресурсам и высокая пропускная способность позволяют использовать его как на компактных ARM-устройствах, так и на полноценных серверах.
+
+Встроенный текстовый интерфейс (TUI) позволяет настраивать брокер, управлять пользователями и наблюдать за его работой в реальном времени — локально или через SSH.
 
 ### Возможности
 
@@ -209,26 +193,6 @@ Linux-пакеты собираются на Ubuntu 24.04 и рассчитан�
 Если внизу окна появится сообщение **Порт занят**, нажмите `F4`, измените порт MQTT, сохраните настройки клавишей `s` и выберите **▶ Старт**.
 
 Когда появится статус **RUNNING**, подключите MQTT-клиент к IP-адресу брокера. На том же компьютере используйте `127.0.0.1`, на другом устройстве — локальный IP-адрес компьютера с LocalBro. Порт MQTT по умолчанию — `1883`.
-
-#### Команды управления
-
-```bash
-# Открыть панель управления
-localbro
-
-# Подключиться к уже работающему демону
-localbro --attach
-
-# Запустить демон без панели управления
-localbro --headless
-
-# Проверить состояние и получить статистику
-localbro ctl status
-localbro ctl stats --json
-
-# Остановить демон
-localbro ctl shutdown
-```
 
 | Клавиша / кнопка | Действие |
 |---|---|
