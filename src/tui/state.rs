@@ -44,6 +44,7 @@ pub struct TuiState {
     pub remote_settings_rev: u64,
     pub click_targets: Vec<ClickTarget>,
     pub status_line: String,
+    stop_pending: bool,
     pub dirty: bool,
     pub metrics: TelemetrySnapshot,
 }
@@ -88,6 +89,7 @@ impl TuiState {
             remote_settings_rev: 0,
             click_targets: Vec::new(),
             status_line: status_ready,
+            stop_pending: false,
             dirty: false,
             metrics: TelemetrySnapshot::default(),
         }
@@ -164,7 +166,10 @@ impl TuiState {
                 total_logs,
                 last_error,
             }) => {
-                if r && !backend.running {
+                let stopped = !r && (backend.running || self.stop_pending);
+                if !r {
+                    self.stop_pending = false;
+                } else if !backend.running && !self.stop_pending {
                     self.status_line = self.lang.status_started.clone();
                 }
                 backend.running = r;
@@ -186,6 +191,8 @@ impl TuiState {
                 self.synced_controller_logs = total_logs;
                 if let Some(err) = last_error {
                     self.status_line = err;
+                } else if stopped {
+                    self.report_action(self.lang.status_stop.clone());
                 }
             }
             Ok(CtlResponse::Err(e)) => self.status_line = e,
@@ -247,6 +254,7 @@ impl TuiState {
         ) {
             Ok(CtlResponse::Ok(_)) => {
                 self.settings.auto_start = true;
+                self.stop_pending = false;
                 self.report_action(self.lang.status_started.clone());
             }
             Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
@@ -266,6 +274,7 @@ impl TuiState {
         ) {
             Ok(CtlResponse::Ok(_)) => {
                 self.settings.auto_start = false;
+                self.stop_pending = true;
                 self.report_action(self.lang.console_text.stopping.clone());
             }
             Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
@@ -296,7 +305,10 @@ impl TuiState {
             &CtlRequest::Restart,
             &self.lang.console_text,
         ) {
-            Ok(CtlResponse::Ok(_)) => self.report_action(self.lang.console_text.restarted.clone()),
+            Ok(CtlResponse::Ok(_)) => {
+                self.stop_pending = false;
+                self.report_action(self.lang.console_text.restarted.clone());
+            }
             Ok(CtlResponse::Err(e)) | Err(e) => self.report_action(e),
             _ => {}
         }
