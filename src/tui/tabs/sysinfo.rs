@@ -3,7 +3,7 @@
 use crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
-use ratatui::widgets::{Block, Borders, Paragraph, Sparkline};
+use ratatui::widgets::{Block, Borders, Paragraph, RenderDirection, Sparkline};
 use ratatui::Frame;
 
 use crate::config::BrokerBindMode;
@@ -232,9 +232,7 @@ pub(in crate::tui) fn draw_sysinfo_tab(
             m.sys_cpu_pct, l.sys_uptime_process, m.proc_cpu_pct
         ));
     f.render_widget(
-        Sparkline::default()
-            .block(cpu_block)
-            .data(&m.cpu_history)
+        live_chart(cpu_block, chart_cols[0], &m.cpu_history)
             .max(100)
             .style(Style::default().fg(THEME.highlight)),
         chart_cols[0],
@@ -249,9 +247,7 @@ pub(in crate::tui) fn draw_sysinfo_tab(
             m.ram_used_mb, m.ram_total_mb, l.sys_uptime_process, m.proc_ram_mb
         ));
     f.render_widget(
-        Sparkline::default()
-            .block(ram_block)
-            .data(&m.ram_history)
+        live_chart(ram_block, chart_cols[1], &m.ram_history)
             .max(100)
             .style(Style::default().fg(THEME.text_main)),
         chart_cols[1],
@@ -268,10 +264,37 @@ pub(in crate::tui) fn draw_sysinfo_tab(
             (m.bytes_in_per_sec + m.bytes_out_per_sec) / 1024.0
         ));
     f.render_widget(
-        Sparkline::default()
-            .block(net_block)
-            .data(&m.msg_rate_history)
+        live_chart(net_block, chart_cols[2], &m.msg_rate_history)
             .style(Style::default().fg(THEME.highlight)),
         chart_cols[2],
     );
+}
+
+fn live_chart<'a>(block: Block<'a>, area: Rect, history: &[u64]) -> Sparkline<'a> {
+    let width = usize::from(block.inner(area).width);
+    Sparkline::default()
+        .block(block)
+        .direction(RenderDirection::RightToLeft)
+        .data(history.iter().rev().take(width).copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{buffer::Buffer, widgets::Widget};
+
+    #[test]
+    fn newest_sample_stays_at_right_edge_before_and_after_scrolling() {
+        let area = Rect::new(0, 0, 5, 3);
+        for (samples, expected) in [
+            (&[8][..], "  █"),
+            (&[8, 4][..], " █▄"),
+            (&[16, 4, 8, 2][..], "▄█▂"),
+        ] {
+            let mut buf = Buffer::empty(area);
+            live_chart(Block::bordered(), area, samples).render(area, &mut buf);
+            let row: String = (1..4).map(|x| buf[(x, 1)].symbol()).collect();
+            assert_eq!(row, expected);
+        }
+    }
 }
