@@ -16,7 +16,7 @@ import termios
 import time
 
 
-def check_tui(port: int) -> None:
+def check_tui(port: int, error: str = "", command=("localbro",)) -> None:
     terminal_escape = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
     expected = f"0.0.0.0:{port}".encode()
 
@@ -28,7 +28,7 @@ def check_tui(port: int) -> None:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 180, 0, 0))
         process = subprocess.Popen(
-            ["localbro"],
+            command,
             cwd=directory,
             env=dict(os.environ, TERM="xterm-256color"),
             stdin=slave,
@@ -49,7 +49,7 @@ def check_tui(port: int) -> None:
                         raise
                     break
                 screen = terminal_escape.sub(b"", output)
-                if expected in screen:
+                if expected in screen and error.encode() in screen:
                     print(f"Plain localbro attached to the system broker on port {port}.")
                     return
             raise AssertionError(terminal_escape.sub(b"", output).decode(errors="replace"))
@@ -61,4 +61,4 @@ def check_tui(port: int) -> None:
 
 
 if __name__ == "__main__":
-    check_tui(int(sys.argv[1]))
+    check_tui(int(sys.argv[1]), *sys.argv[2:])

@@ -74,16 +74,18 @@ The script detects your architecture and package manager (`apt`, `dnf`/`yum`, or
 | **Linux RPM (`x86_64`)** | `localbro-*.x86_64.rpm` | `sudo dnf install ./localbro-*.x86_64.rpm` |
 | **Arch Linux (`x86_64`)** | `localbro-*.pkg.tar.zst` | `sudo pacman -U localbro-*.pkg.tar.zst` |
 
-Run `localbro` to open the terminal interface. For a broker that runs in the background as a system service, enable it with `sudo systemctl enable --now localbro.service`. Linux package installation via `sudo` grants the installing account access to the service's control socket. That account can use `localbro` or `localbro ctl status` to control the service from the same terminal or an SSH session. Access to the system socket is limited to the installing account, the service account, and root.
+Run `localbro` to open the terminal interface. Installation and reinstallation enable and start the systemd service. Upgrades preserve a disabled service. To enable it manually, run `sudo systemctl enable --now localbro.service`. Linux package installation via `sudo` grants the installing account access to the service's control socket. That account can use `localbro` or `localbro ctl status` to control the service from the same terminal or an SSH session. Access to the system socket is limited to the installing account, the service account, and root.
 
-The service runs as `localbro`, listens on loopback with a fresh configuration, and stores its configuration and data in `/var/lib/localbro`. An upgrade copies an existing `/etc/localbro/broker.json` if the new configuration is missing. If the old version stored retained messages in its temporary directory, stop both versions and restore trusted retained data to `/var/lib/localbro/data/storage` as user `localbro`. An explicit `storage_dir` in the configuration still takes precedence.
+The service runs as `localbro`, listens on `0.0.0.0:1883` without authentication by default, and stores its configuration and data in `/var/lib/localbro`. An upgrade copies an existing `/etc/localbro/broker.json` if the new configuration is missing. If the old version stored retained messages in its temporary directory, stop both versions and restore trusted retained data to `/var/lib/localbro/data/storage` as user `localbro`. An explicit `storage_dir` in the configuration still takes precedence.
+
+On Debian, Ubuntu and Armbian, `sudo apt remove localbro` keeps the service data. Use `sudo apt purge localbro` to delete `/var/lib/localbro` and `/var/lib/localbro-access` with all their contents. This also deletes the legacy `/etc/localbro/broker.json` so the next installation cannot restore it. Other files in `/etc/localbro` are preserved.
 
 Linux release packages are built on Ubuntu 24.04 and target glibc 2.39 or newer. On older systems, build from source.
 
 #### Windows (`x86_64`)
 
 - Installer: `localbro-*-x86_64-setup.exe` (available in **[Releases](../../releases/latest)**)
-- Configuration and broker data are stored under `%LOCALAPPDATA%\LocalBro`. For an upgrade from a version that used a config beside the installer binary, copy that config to `%LOCALAPPDATA%\LocalBro\broker.json` if you want to keep it. Stop the daemon before running the uninstaller.
+- Configuration and broker data are stored under `%LOCALAPPDATA%\LocalBro`. The uninstaller offers to delete this account's data. Silent uninstall (`/S`) deletes this directory and all its contents without prompting. For an upgrade from a version that used a config beside the installer binary, copy that config to `%LOCALAPPDATA%\LocalBro\broker.json` if you want to keep it. Close the TUI before uninstalling. The uninstaller requests a graceful daemon shutdown.
 
 ### Quick Start
 
@@ -96,6 +98,8 @@ Linux release packages are built on Ubuntu 24.04 and target glibc 2.39 or newer.
    - **LocalNetwork (0.0.0.0)** is the default and listens on all IPv4 interfaces. Choose this for devices on your network and restrict access to trusted networks with your firewall.
 4. Under **Access: Require Auth**, enable authentication to require a username and password. Press `F3`, then `a` to add a user. For a local test without credentials, disable authentication.
 5. Press `F4`, then `s` to save. Select **▶ Start** and press `Enter`. If the broker is already running, select **↻ Restart** to apply the changes.
+
+If the port is already in use, open settings with `F4`, change the MQTT port, save with `s` and select **▶ Start**.
 
 When the status shows **RUNNING**, connect your MQTT client to the broker’s IP address on port `1883` (default). On the same computer, use `127.0.0.1`.
 
@@ -179,14 +183,16 @@ curl -fsSL https://raw.githubusercontent.com/Ksiw/LocalBro/main/scripts/install.
 | **Linux RPM (`x86_64`)** | `localbro-*.x86_64.rpm` | `sudo dnf install ./localbro-*.x86_64.rpm` |
 | **Arch Linux (`x86_64`)** | `localbro-*.pkg.tar.zst` | `sudo pacman -U localbro-*.pkg.tar.zst` |
 
-После первой установки системная служба остаётся выключенной. Для запуска выполните `sudo systemctl enable --now localbro.service`. Служба работает от пользователя `localbro`, с новым конфигом слушает только loopback и хранит настройки и данные в `/var/lib/localbro`. При обновлении существующий `/etc/localbro/broker.json` копируется, если нового конфига ещё нет. Проверить системную службу можно командой `sudo localbro ctl status`. Если старая версия хранила retained-сообщения во временном каталоге, остановите оба экземпляра и восстановите проверенные данные в `/var/lib/localbro/data/storage` от имени пользователя `localbro`. Явный `storage_dir` в конфигурации имеет приоритет.
+При установке и переустановке служба systemd включается и запускается автоматически. При обновлении отключённая служба остаётся отключённой. Для ручного запуска выполните `sudo systemctl enable --now localbro.service`. Служба работает от пользователя `localbro`, по умолчанию слушает `0.0.0.0:1883` без авторизации и хранит настройки и данные в `/var/lib/localbro`. При обновлении существующий `/etc/localbro/broker.json` копируется, если нового конфига ещё нет. Проверить системную службу можно командой `sudo localbro ctl status`. Если старая версия хранила retained-сообщения во временном каталоге, остановите оба экземпляра и восстановите проверенные данные в `/var/lib/localbro/data/storage` от имени пользователя `localbro`. Явный `storage_dir` в конфигурации имеет приоритет.
+
+На Debian, Ubuntu и Armbian команда `sudo apt remove localbro` сохраняет данные. Команда `sudo apt purge localbro` удаляет каталоги `/var/lib/localbro` и `/var/lib/localbro-access` со всем содержимым. Также удаляется старый файл `/etc/localbro/broker.json`, чтобы его настройки не восстановились при следующей установке. Остальные файлы в `/etc/localbro` сохраняются.
 
 Linux-пакеты собираются на Ubuntu 24.04 и рассчитаны на glibc 2.39 или новее. На более старых системах собирайте из исходников.
 
 #### Windows (`x86_64`)
 
 - Установщик: `localbro-*-x86_64-setup.exe` (в разделе **[Releases](../../releases/latest)**)
-- Конфигурация и данные хранятся в `%LOCALAPPDATA%\LocalBro`. Если старая версия хранила конфиг рядом с исполняемым файлом, при обновлении его можно скопировать в `%LOCALAPPDATA%\LocalBro\broker.json`. Перед удалением остановите демон.
+- Конфигурация и данные хранятся в `%LOCALAPPDATA%\LocalBro`. При удалении программа предложит удалить данные этой учётной записи. Тихое удаление (`/S`) удаляет этот каталог со всем содержимым без подтверждения. Если старая версия хранила конфиг рядом с исполняемым файлом, при обновлении его можно скопировать в `%LOCALAPPDATA%\LocalBro\broker.json`. Перед удалением закройте TUI. Деинсталлятор сам отправит демону команду завершения работы.
 
 ### Быстрый старт
 
@@ -199,6 +205,8 @@ Linux-пакеты собираются на Ubuntu 24.04 и рассчитан�
    - **LocalNetwork (0.0.0.0)** — режим по умолчанию, доступный с других устройств в сети. Брокер будет слушать все IPv4-интерфейсы. Ограничьте доступ доверенными сетями в настройках файрвола.
 4. Чтобы клиенты подключались по логину и паролю, включите **Доступ: Требовать авторизацию**. Нажмите `F3`, затем `a`, чтобы добавить пользователя. Для локального теста без пароля выберите **Анонимный доступ**.
 5. Нажмите `F4`, затем `s`, чтобы сохранить настройки. Выберите **▶ Старт** и нажмите `Enter`. Если брокер уже работает, выберите **↻ Перезапуск**, чтобы применить изменения.
+
+Если внизу окна появится сообщение **Порт занят**, нажмите `F4`, измените порт MQTT, сохраните настройки клавишей `s` и выберите **▶ Старт**.
 
 Когда появится статус **RUNNING**, подключите MQTT-клиент к IP-адресу брокера. На том же компьютере используйте `127.0.0.1`, на другом устройстве — локальный IP-адрес компьютера с LocalBro. Порт MQTT по умолчанию — `1883`.
 

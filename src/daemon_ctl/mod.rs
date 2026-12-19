@@ -200,7 +200,7 @@ impl DaemonSharedState {
                     telemetry: Box::new(telemetry),
                     new_logs,
                     total_logs,
-                    last_error: self.controller.last_error(),
+                    last_error: self.controller.status_error(),
                 }
             }
             CtlRequest::Start => match self.start_broker() {

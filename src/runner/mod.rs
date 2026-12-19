@@ -1,4 +1,4 @@
-use mqtt5::broker::reactor::MioBroker;
+use bro_core::broker::reactor::MioBroker;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use mqtt5::broker::config::BrokerConfig;
-use mqtt5::broker::sys_topics::BrokerStats;
+use bro_core::broker::config::BrokerConfig;
+use bro_core::broker::sys_topics::BrokerStats;
 
 use crate::config::{build_mqtt5_config, StandaloneBrokerConfig};
 use crate::daemon_ctl::{spawn_unix_control_server, DaemonSharedState};
@@ -16,18 +16,21 @@ use crate::metrics::MetricsCollector;
 
 const MAX_LOG_LINES: usize = 300;
 
-async fn open_broker(
-    config: BrokerConfig,
-    text: &ConsoleText,
-    _warn: impl FnMut(String) + Send,
-) -> Result<MioBroker, String> {
-    MioBroker::bind(config).map_err(|err| match err {
-        mqtt5::broker::reactor::BindError::Io { addr, source } => {
-            let reason = text.io_error(&source);
+use bro_core::broker::reactor::BindError;
+
+fn start_error(err: &BindError, text: &ConsoleText) -> String {
+    match err {
+        BindError::Io { addr, source } => {
+            let reason = text.io_error(source);
             message(&text.bind_failed, &format!("{addr}: {reason}"))
         }
-        mqtt5::broker::reactor::BindError::Config(msg) => message(&text.broker_start_failed, &msg),
-    })
+        BindError::Config(msg) => message(&text.broker_start_failed, msg),
+    }
+}
+
+enum StartMode {
+    Manual,
+    Automatic,
 }
 
 pub struct BrokerController {
@@ -37,6 +40,7 @@ pub struct BrokerController {
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     stats: Option<Arc<BrokerStats>>,
     logs: Arc<Mutex<(VecDeque<String>, usize)>>,
+    bind_error: Option<BindError>,
     last_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -55,6 +59,7 @@ impl BrokerController {
             stop_tx: None,
             stats: None,
             logs: Arc::new(Mutex::new((VecDeque::with_capacity(MAX_LOG_LINES), 0))),
+            bind_error: None,
             last_error: Arc::new(Mutex::new(None)),
         })
     }
@@ -126,6 +131,38 @@ impl BrokerController {
     }
 
     pub fn start(&mut self, config: BrokerConfig) -> Result<(), String> {
+        self.start_with_policy(config, StartMode::Manual)
+    }
+
+    pub fn status_error(&self) -> Option<String> {
+        self.last_error().or_else(|| {
+            let err = self.bind_error.as_ref()?;
+            let lang = self.language.read().unwrap_or_else(|e| e.into_inner());
+            Some(start_error(err, &lang.console_text))
+        })
+    }
+
+    fn start_with_policy(&mut self, config: BrokerConfig, mode: StartMode) -> Result<(), String> {
+        self.bind_error = None;
+        let Err(err) = self.try_start(config) else {
+            return Ok(());
+        };
+        let busy = matches!(&err, BindError::Io { source, .. }
+            if source.kind() == std::io::ErrorKind::AddrInUse);
+        let lang = self.language.read().unwrap_or_else(|e| e.into_inner());
+        let reason = start_error(&err, &lang.console_text);
+        if busy {
+            self.bind_error = Some(err);
+            self.push_log(reason.clone());
+            if matches!(mode, StartMode::Automatic) {
+                eprintln!("{reason}");
+                return Ok(());
+            }
+        }
+        Err(reason)
+    }
+
+    fn try_start(&mut self, config: BrokerConfig) -> Result<(), BindError> {
         if self.is_running() {
             if self.stop_tx.is_some() {
                 return Ok(());
@@ -149,11 +186,11 @@ impl BrokerController {
             .console_text
             .clone();
         let (mut broker, shutdown_tx, mut ready_rx, stats) = self.runtime.block_on(async {
-            let broker = open_broker(config, &text, |warning| self.push_log(warning)).await?;
+            let broker = MioBroker::bind(config)?;
             let shutdown_tx = broker.shutdown_sender();
             let ready_rx = broker.ready_receiver();
             let stats = broker.stats();
-            Ok::<_, String>((broker, shutdown_tx, ready_rx, stats))
+            Ok::<_, BindError>((broker, shutdown_tx, ready_rx, stats))
         })?;
 
         self.stats = Some(stats);
@@ -284,7 +321,8 @@ pub fn run_daemon_with_control(
     if settings.auto_start {
         let cfg = build_mqtt5_config(&settings, &runtime_dir, &text)
             .map_err(|error| message(&text.configuration_failed, &error))?;
-        controller.start(cfg)?;
+        // Keep control available when an operator needs to change a busy port.
+        controller.start_with_policy(cfg, StartMode::Automatic)?;
     } else {
         controller.push_log(text.autostart_disabled.clone());
     }
@@ -355,7 +393,7 @@ pub fn run_headless(
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|error| message(&text.runtime_failed, text.io_error(&error)))?;
     runtime.block_on(async move {
-        let mut broker = open_broker(config, text, |warning| log::warn!("{warning}")).await?;
+        let mut broker = MioBroker::bind(config).map_err(|err| start_error(&err, text))?;
         let shutdown_tx = broker.shutdown_sender();
         let mut ready_rx = broker.ready_receiver();
         let stop_task = tokio::spawn(async move {

@@ -49,9 +49,17 @@ RequestExecutionLevel admin
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 
+LangString DeleteData \${LANG_RUSSIAN} "Удалить настройки и все данные LocalBro этой учётной записи из \$LOCALAPPDATA\\LocalBro?"
+LangString DeleteData \${LANG_ENGLISH} "Delete all LocalBro settings and data in \$LOCALAPPDATA\\LocalBro for this account?"
+
+LangString RequiresX64 \${LANG_RUSSIAN} "Для LocalBro требуется 64-разрядная версия Windows."
+LangString RequiresX64 \${LANG_ENGLISH} "LocalBro requires 64-bit Windows."
+LangString CloseLocalBro \${LANG_RUSSIAN} "Закройте LocalBro и повторите удаление."
+LangString CloseLocalBro \${LANG_ENGLISH} "Close LocalBro and retry uninstall."
+
 Function .onInit
   \${IfNot} \${RunningX64}
-    MessageBox MB_OK "LocalBro requires 64-bit Windows."
+    MessageBox MB_OK "\$(RequiresX64)"
     Abort
   \${EndIf}
   SetRegView 64
@@ -96,7 +104,42 @@ Section /o "Start the daemon in the background at sign-in" SecAutostart
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${DISPLAY_NAME}" '"\$INSTDIR\\${BIN_NAME}.exe" --headless'
 SectionEnd
 
+Function un.StopDaemon
+  ; Request graceful shutdown and wait for the executable to be released.
+  nsExec::ExecToStack /TIMEOUT=5000 '"\$INSTDIR\\${BIN_NAME}.exe" ctl status'
+  Pop \$0
+  Pop \$1
+  StrCmp \$0 "0" 0 wait_for_unlock
+  nsExec::ExecToStack /TIMEOUT=5000 '"\$INSTDIR\\${BIN_NAME}.exe" ctl shutdown'
+  Pop \$0
+  Pop \$1
+  StrCmp \$0 "0" wait_for_unlock
+  DetailPrint "LocalBro shutdown failed (\$0) \$1"
+  Goto busy
+  wait_for_unlock:
+  StrCpy \$0 100
+  wait_for_exit:
+    ClearErrors
+    Delete "\$INSTDIR\\${BIN_NAME}.exe"
+    IfErrors 0 stopped
+    Sleep 100
+    IntOp \$0 \$0 - 1
+    IntCmp \$0 0 busy busy wait_for_exit
+  busy:
+    MessageBox MB_OK|MB_ICONSTOP "\$(CloseLocalBro)" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  stopped:
+FunctionEnd
+
 Section "Uninstall"
+  Call un.StopDaemon
+  SetShellVarContext current
+  IfSilent delete_data
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "\$(DeleteData)" IDNO keep_data
+  delete_data:
+  RMDir /r "\$LOCALAPPDATA\\LocalBro"
+  keep_data:
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${DISPLAY_NAME}"
 
   SetShellVarContext all
@@ -105,7 +148,6 @@ Section "Uninstall"
   Delete "\$SMPROGRAMS\\${DISPLAY_NAME}\\Uninstall ${DISPLAY_NAME}.lnk"
   RMDir "\$SMPROGRAMS\\${DISPLAY_NAME}"
 
-  Delete "\$INSTDIR\\${BIN_NAME}.exe"
   Delete "\$INSTDIR\\${APP_ID}.ico"
   Delete "\$INSTDIR\\LICENSE"
   Delete "\$INSTDIR\\LICENSE-MIT"

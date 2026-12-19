@@ -19,7 +19,7 @@ pub fn render_password_file(users: &[BrokerUser], text: &ConsoleText) -> Result<
             if password.is_empty() {
                 continue;
             }
-            mqtt5::broker::auth::PasswordAuthProvider::hash_password(password)
+            bro_core::broker::auth::PasswordAuthProvider::hash_password(password)
                 .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?
         };
         out.push_str(username);
@@ -113,7 +113,7 @@ pub fn export_users_to_file(
         let hash = if !u.password_hash.trim().is_empty() {
             u.password_hash.trim().to_string()
         } else if !u.password.trim().is_empty() {
-            mqtt5::broker::auth::PasswordAuthProvider::hash_password(u.password.trim())
+            bro_core::broker::auth::PasswordAuthProvider::hash_password(u.password.trim())
                 .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?
         } else {
             continue;

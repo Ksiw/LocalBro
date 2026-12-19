@@ -1,13 +1,15 @@
-//! Builds a validated `mqtt5::BrokerConfig` from [`StandaloneBrokerConfig`].
+//! Builds a validated `bro_core::BrokerConfig` from [`StandaloneBrokerConfig`].
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use mqtt5::broker::bridge::config::MqttVersion;
-use mqtt5::broker::bridge::{BridgeConfig, BridgeDirection, BridgeProtocol};
-use mqtt5::broker::config::{AuthConfig, BrokerConfig, StorageBackend, TlsConfig, WebSocketConfig};
-use mqtt5::broker::tls_acceptor::TlsAcceptorConfig;
-use mqtt5::{MqttError, QoS};
+use bro_core::broker::bridge::config::MqttVersion;
+use bro_core::broker::bridge::{BridgeConfig, BridgeDirection, BridgeProtocol};
+use bro_core::broker::config::{
+    AuthConfig, BrokerConfig, StorageBackend, TlsConfig, WebSocketConfig,
+};
+use bro_core::broker::tls_acceptor::TlsAcceptorConfig;
+use bro_core::{MqttError, QoS};
 
 use super::{BrokerBindMode, BrokerBridgeProto, BrokerBridgeSettings, StandaloneBrokerConfig};
 use crate::config::users::render_acl_file;
@@ -15,7 +17,7 @@ use crate::config::users::render_password_file;
 use crate::config::validate_settings;
 use crate::i18n::{message, ConsoleText};
 
-/// Builds a validated `mqtt5::BrokerConfig`, writing runtime `passwords.txt` and `acl.txt`.
+/// Builds a validated `bro_core::BrokerConfig`, writing runtime `passwords.txt` and `acl.txt`.
 pub fn build_mqtt5_config(
     settings: &StandaloneBrokerConfig,
     runtime_dir: &Path,
@@ -33,7 +35,7 @@ pub fn check_standalone_config(
 }
 
 pub fn check_tls_config(config: &BrokerConfig, text: &ConsoleText) -> Result<(), String> {
-    mqtt5::broker::reactor::MioBroker::validate(config)?;
+    bro_core::broker::reactor::MioBroker::validate(config)?;
     if let Some(tls) = &config.tls_config {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -188,7 +190,7 @@ fn provision_local_bridge(
         ));
     }
     acl.push_str(&format!("\nassign {name} {name}"));
-    let hash = mqtt5::broker::auth::PasswordAuthProvider::hash_password(&secret)
+    let hash = bro_core::broker::auth::PasswordAuthProvider::hash_password(&secret)
         .map_err(|e| text.diagnostic(&text.password_hash_failed, e))?;
     passwords.push_str(&format!("{name}:{hash}\n"));
     bridge.local_username = Some(name);

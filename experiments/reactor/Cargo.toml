@@ -5,11 +5,11 @@ edition = "2021"
 publish = false
 
 [dependencies]
-mqtt5 = { path = "../../third_party/mqtt5", default-features = false, features = ["reactor"] }
+bro_core = { path = "../../crates/bro_core", default-features = false, features = ["reactor"] }
 signal-hook = "=0.3.18"
 
 [features]
-security-preparation = ["mqtt5/security-preparation", "dep:rustls"]
+security-preparation = ["bro_core/security-preparation", "dep:rustls"]
 
 [dependencies.rustls]
 version = "0.23"

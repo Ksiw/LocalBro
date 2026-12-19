@@ -164,6 +164,9 @@ impl TuiState {
                 total_logs,
                 last_error,
             }) => {
+                if r && !backend.running {
+                    self.status_line = self.lang.status_started.clone();
+                }
                 backend.running = r;
                 if let Some(new_settings) = settings {
                     if !self.dirty && self.editing.is_none() {
@@ -215,9 +218,8 @@ impl TuiState {
                     self.synced_controller_logs = 0;
                     self.remote_settings_rev = 0;
                     self.dirty = false;
+                    self.report_action(self.lang.status_daemon_started.clone());
                     self.poll_backend(backend);
-                    let msg = self.lang.status_daemon_started.clone();
-                    self.report_action(msg);
                 }
                 Err(e) => {
                     self.report_action(e);

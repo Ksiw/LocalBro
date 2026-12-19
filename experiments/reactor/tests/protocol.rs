@@ -1389,7 +1389,7 @@ fn auth_socket(
 #[cfg(feature = "security-preparation")]
 #[test]
 fn auth_acl_pipeline_and_session_owner_are_fail_closed() {
-    use mqtt5::broker::auth::PasswordAuthProvider;
+    use bro_core::broker::auth::PasswordAuthProvider;
     let directory =
         std::env::temp_dir().join(format!("localbro-auth-network-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -1405,7 +1405,9 @@ fn auth_acl_pipeline_and_session_owner_are_fail_closed() {
 
     for (password, success) in [("bad", false), ("alice-pass", true)] {
         let mut stream = TcpStream::connect(addr).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         let mut bytes = auth_connect_packet("v5-auth", true, "alice", password);
         bytes[8] = 5;
         bytes.insert(12, 0);
@@ -1421,7 +1423,9 @@ fn auth_acl_pipeline_and_session_owner_are_fail_closed() {
     }
 
     let mut denied_will = TcpStream::connect(addr).unwrap();
-    denied_will.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    denied_will
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let mut bad = auth_connect_packet("dev", true, "alice", "alice-pass");
     bad[9] |= 4;
     bad.splice(17..17, [0, 1, b'x', 0, 1, b'y']);
@@ -1518,7 +1522,7 @@ fn ack_publish(stream: &mut TcpStream, packet: &[u8]) {
 #[cfg(feature = "security-preparation")]
 #[test]
 fn acl_deny_overrides_wildcards_for_live_retained_offline_and_qos2() {
-    use mqtt5::broker::auth::PasswordAuthProvider;
+    use bro_core::broker::auth::PasswordAuthProvider;
     let directory =
         std::env::temp_dir().join(format!("localbro-auth-acl-specific-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -1642,7 +1646,7 @@ fn acl_deny_overrides_wildcards_for_live_retained_offline_and_qos2() {
 #[cfg(feature = "security-preparation")]
 #[test]
 fn tls_listener_enforces_same_authentication_and_acl() {
-    use mqtt5::broker::auth::PasswordAuthProvider;
+    use bro_core::broker::auth::PasswordAuthProvider;
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, ServerName};
     let directory = std::env::temp_dir().join(format!("localbro-auth-tls-{}", std::process::id()));
@@ -1793,7 +1797,7 @@ fn auth_malformed_acl_fails_before_listening() {
 #[cfg(feature = "security-preparation")]
 #[test]
 fn auth_acl_changes_take_effect_after_restart() {
-    use mqtt5::broker::auth::PasswordAuthProvider;
+    use bro_core::broker::auth::PasswordAuthProvider;
     let directory =
         std::env::temp_dir().join(format!("localbro-auth-restart-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -2578,11 +2582,13 @@ fn cached_qos0_rechecks_routes_and_properties() {
     assert_eq!(receive(&mut s), [0x90, 3, 0, 1, 0]);
     let mut p = connect_v5(addr, "cache-pub");
     for byte in [b'x', 0, 255] {
-        p.write_all(&[0x30, 7, 0, 3, b'a', b'/', b'b', 0, byte]).unwrap();
+        p.write_all(&[0x30, 7, 0, 3, b'a', b'/', b'b', 0, byte])
+            .unwrap();
         assert_eq!(receive(&mut s), [0x30, 6, 0, 3, b'a', b'/', b'b', byte]);
     }
     // An alias assignment for the same name must still update the table.
-    p.write_all(b"\x30\x0a\0\x03a/b\x03\x23\0\x01z\x30\x07\0\0\x03\x23\0\x01w").unwrap();
+    p.write_all(b"\x30\x0a\0\x03a/b\x03\x23\0\x01z\x30\x07\0\0\x03\x23\0\x01w")
+        .unwrap();
     assert_eq!(receive(&mut s), b"\x30\x06\0\x03a/bz");
     assert_eq!(receive(&mut s), b"\x30\x06\0\x03a/bw");
     let mut other = connect(addr, b"cache-new", 0);
@@ -2605,7 +2611,8 @@ fn cached_ack_publish_preserves_ids_duplicates_and_route_changes() {
     // Populate LastRoute, then use the same name at both higher levels.
     p.write_all(b"\x30\x07\0\x03a/b\0x").unwrap();
     assert_eq!(receive(&mut s), b"\x30\x06\0\x03a/bx");
-    p.write_all(&make_publish(0x32, b"a/b", 64, b"\0y")).unwrap();
+    p.write_all(&make_publish(0x32, b"a/b", 64, b"\0y"))
+        .unwrap();
     assert_eq!(receive(&mut p), [0x40, 2, 0, 64]);
     let m = receive(&mut s);
     assert_eq!(m[0], 0x32);
@@ -2613,11 +2620,13 @@ fn cached_ack_publish_preserves_ids_duplicates_and_route_changes() {
     s.write_all(&[0x40, 2, m[7], m[8]]).unwrap();
 
     for header in [0x34, 0x3c] {
-        p.write_all(&make_publish(header, b"a/b", 65, b"\0z")).unwrap();
+        p.write_all(&make_publish(header, b"a/b", 65, b"\0z"))
+            .unwrap();
         assert_eq!(receive(&mut p), [0x50, 2, 0, 65]);
     }
     for (header, ack) in [(0x32, 0x40), (0x34, 0x50)] {
-        p.write_all(&make_publish(header, b"a/b", 65, b"\0z")).unwrap();
+        p.write_all(&make_publish(header, b"a/b", 65, b"\0z"))
+            .unwrap();
         assert_eq!(receive(&mut p), [ack, 3, 0, 65, 0x91]);
     }
     p.write_all(&[0x62, 2, 0, 65]).unwrap();
@@ -2632,7 +2641,8 @@ fn cached_ack_publish_preserves_ids_duplicates_and_route_changes() {
     // Downgrade the subscription and reuse the released publisher ID.
     s.write_all(b"\x82\x08\0\x02\0\x03a/b\0").unwrap();
     assert_eq!(receive(&mut s), [0x90, 3, 0, 2, 0]);
-    p.write_all(&make_publish(0x32, b"a/b", 65, b"\0w")).unwrap();
+    p.write_all(&make_publish(0x32, b"a/b", 65, b"\0w"))
+        .unwrap();
     assert_eq!(receive(&mut p), [0x40, 2, 0, 65]);
     assert_eq!(receive(&mut s), b"\x30\x06\0\x03a/bw");
 }
@@ -2908,9 +2918,9 @@ fn will_clean_start_ends_previous_session() {
 fn v5_subscribe_options_validation() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
     for (filter, opts, expected_reason) in [
-        (b"a/b".as_slice(), 0x03u8, 0x81u8),       // QoS 3 -> Malformed Packet
-        (b"a/b".as_slice(), 0x30u8, 0x81u8),       // Retain Handling 3 -> Malformed Packet
-        (b"a/b".as_slice(), 0x40u8, 0x81u8),       // Reserved bit 6 -> Malformed Packet
+        (b"a/b".as_slice(), 0x03u8, 0x81u8), // QoS 3 -> Malformed Packet
+        (b"a/b".as_slice(), 0x30u8, 0x81u8), // Retain Handling 3 -> Malformed Packet
+        (b"a/b".as_slice(), 0x40u8, 0x81u8), // Reserved bit 6 -> Malformed Packet
         (b"$share/g/a/b".as_slice(), 0x04u8, 0x82u8), // No Local on shared -> Protocol Error
     ] {
         let mut client = connect_v5(addr, "v5-sub-val");
@@ -2919,7 +2929,10 @@ fn v5_subscribe_options_validation() {
         pkt.extend_from_slice(filter);
         pkt.push(opts);
         client.write_all(&pkt).unwrap();
-        assert_eq!(receive(&mut client), vec![0xe0, 0x02, expected_reason, 0x00]);
+        assert_eq!(
+            receive(&mut client),
+            vec![0xe0, 0x02, expected_reason, 0x00]
+        );
     }
 }
 
@@ -2928,8 +2941,10 @@ fn v5_subscribe_no_local() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
     let mut a = connect_v5(addr, "v5-nl-a");
     let mut b = connect_v5(addr, "v5-nl-b");
-    a.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
-    b.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    a.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    b.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
 
     // A subscribes to a/b with No Local = 1 (0x04), B subscribes with No Local = 0 (0x00).
     a.write_all(b"\x82\x09\0\x01\0\0\x03a/b\x04").unwrap();
@@ -2998,7 +3013,8 @@ fn v5_subscribe_retain_handling() {
     pub_c.write_all(b"\x31\x07\0\x03h/t\x001").unwrap();
 
     let mut sub = v5_session(addr, "v5-rh-sub", true, Some(60), false, false);
-    sub.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    sub.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
 
     // RH = 2 (0x20): never send retained on subscribe.
     sub.write_all(b"\x82\x09\0\x01\0\0\x03h/t\x20").unwrap();
@@ -3025,8 +3041,10 @@ fn v5_subscribe_retain_handling() {
     // Reconnect persistent session: filter still exists -> RH = 1 does not send retained.
     drop(sub);
     let mut sub2 = TcpStream::connect(addr).unwrap();
-    sub2.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
-    sub2.write_all(b"\x10\x1b\0\x04MQTT\x05\0\0\x3c\x05\x11\0\0\0\x3c\0\x09v5-rh-sub").unwrap();
+    sub2.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    sub2.write_all(b"\x10\x1b\0\x04MQTT\x05\0\0\x3c\x05\x11\0\0\0\x3c\0\x09v5-rh-sub")
+        .unwrap();
     assert_eq!(receive(&mut sub2)[..4], [0x20, 0x08, 0x01, 0x00]);
     sub2.write_all(b"\x82\x09\0\x06\0\0\x03h/t\x10").unwrap();
     assert_eq!(receive(&mut sub2), b"\x90\x04\0\x06\0\0");
@@ -3050,7 +3068,8 @@ fn v5_message_expiry_retained() {
 
     std::thread::sleep(Duration::from_millis(1200));
     let mut sub2 = connect_v5(addr, "v5-exp-s2");
-    sub2.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    sub2.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
     sub2.write_all(b"\x82\x09\0\x01\0\0\x03e/r\0").unwrap();
     assert_eq!(receive(&mut sub2), b"\x90\x04\0\x01\0\0");
     assert!(sub2.read(&mut [0u8; 64]).is_err());
@@ -3071,14 +3090,13 @@ fn v5_message_expiry_offline_queue() {
         .unwrap();
     assert_eq!(receive(&mut pub_c)[..4], [0x40, 0x02, 0x00, 0x01]);
     // Message 2: QoS 1, no expiry, payload "keep"
-    pub_c
-        .write_all(b"\x32\x0c\0\x03e/q\0\x02\0keep")
-        .unwrap();
+    pub_c.write_all(b"\x32\x0c\0\x03e/q\0\x02\0keep").unwrap();
     assert_eq!(receive(&mut pub_c)[..4], [0x40, 0x02, 0x00, 0x02]);
 
     std::thread::sleep(Duration::from_millis(1200));
     let mut sub2 = TcpStream::connect(addr).unwrap();
-    sub2.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    sub2.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
     sub2.write_all(b"\x10\x1c\0\x04MQTT\x05\0\0\x3c\x05\x11\0\0\0\x3c\0\x0av5-exp-off")
         .unwrap();
     assert_eq!(receive(&mut sub2)[..4], [0x20, 0x08, 0x01, 0x00]);
@@ -3125,11 +3143,13 @@ fn v5_subscribe_identifier() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
     let mut bad = connect_v5(addr, "v5-subid-bad");
     // Subscription Identifier = 0 -> Protocol Error (0x82)
-    bad.write_all(b"\x82\x0b\0\x01\x02\x0b\0\0\x03s/a\0").unwrap();
+    bad.write_all(b"\x82\x0b\0\x01\x02\x0b\0\0\x03s/a\0")
+        .unwrap();
     assert_eq!(receive(&mut bad), b"\xe0\x02\x82\0");
 
     let mut sub = connect_v5(addr, "v5-subid-ok");
-    sub.write_all(b"\x82\x0b\0\x01\x02\x0b\x01\0\x03s/a\0").unwrap();
+    sub.write_all(b"\x82\x0b\0\x01\x02\x0b\x01\0\x03s/a\0")
+        .unwrap();
     assert_eq!(receive(&mut sub), b"\x90\x04\0\x01\0\0");
 
     let mut pub_c = connect_v5(addr, "v5-subid-pub");
@@ -3142,34 +3162,42 @@ fn v5_qos2_properties_dup_and_shared_after_cache_hit() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, true, true);
     let mut sub = connect_v5_with_qos2(addr, "regular", true);
     let mut publisher = connect_v5_with_qos2(addr, "sender", true);
-    sub.write_all(b"\x82\x0b\0\x01\x02\x0b\x07\0\x03s/a\0").unwrap();
+    sub.write_all(b"\x82\x0b\0\x01\x02\x0b\x07\0\x03s/a\0")
+        .unwrap();
     assert_eq!(receive(&mut sub), b"\x90\x04\0\x01\0\0");
     for id in [1, 2] {
-        publisher.write_all(&[0x34,9,0,3,b's',b'/',b'a',0,id,0,b'x']).unwrap();
-        assert_eq!(receive(&mut publisher), [0x50,2,0,id]);
+        publisher
+            .write_all(&[0x34, 9, 0, 3, b's', b'/', b'a', 0, id, 0, b'x'])
+            .unwrap();
+        assert_eq!(receive(&mut publisher), [0x50, 2, 0, id]);
         assert_eq!(receive(&mut sub), b"\x30\x09\0\x03s/a\x02\x0b\x07x");
-        publisher.write_all(&[0x62,2,0,id]).unwrap();
-        assert_eq!(receive(&mut publisher), [0x70,2,0,id]);
+        publisher.write_all(&[0x62, 2, 0, id]).unwrap();
+        assert_eq!(receive(&mut publisher), [0x70, 2, 0, id]);
     }
     let mut packet = *b"\x34\x10\0\x03s/a\0\x03\x07\x02\0\0\0\x3c\x01\x01y";
     publisher.write_all(&packet).unwrap();
-    assert_eq!(receive(&mut publisher), [0x50,2,0,3]);
+    assert_eq!(receive(&mut publisher), [0x50, 2, 0, 3]);
     packet[0] |= 8;
     publisher.write_all(&packet).unwrap();
-    assert_eq!(receive(&mut publisher), [0x50,2,0,3]);
-    assert_eq!(receive(&mut sub), b"\x30\x10\0\x03s/a\x09\x02\0\0\0\x3c\x0b\x07\x01\x01y");
-    publisher.write_all(&[0x62,2,0,3]).unwrap();
-    assert_eq!(receive(&mut publisher), [0x70,2,0,3]);
+    assert_eq!(receive(&mut publisher), [0x50, 2, 0, 3]);
+    assert_eq!(
+        receive(&mut sub),
+        b"\x30\x10\0\x03s/a\x09\x02\0\0\0\x3c\x0b\x07\x01\x01y"
+    );
+    publisher.write_all(&[0x62, 2, 0, 3]).unwrap();
+    assert_eq!(receive(&mut publisher), [0x70, 2, 0, 3]);
 
     let mut group = connect_v5_with_qos2(addr, "group", true);
-    group.write_all(b"\x82\x12\0\x01\0\0\x0c$share/g/s/a\0").unwrap();
+    group
+        .write_all(b"\x82\x12\0\x01\0\0\x0c$share/g/s/a\0")
+        .unwrap();
     assert_eq!(receive(&mut group), b"\x90\x04\0\x01\0\0");
     publisher.write_all(b"\x34\x09\0\x03s/a\0\x04\0z").unwrap();
-    assert_eq!(receive(&mut publisher), [0x50,2,0,4]);
+    assert_eq!(receive(&mut publisher), [0x50, 2, 0, 4]);
     assert_eq!(receive(&mut sub), b"\x30\x09\0\x03s/a\x02\x0b\x07z");
     assert_eq!(receive(&mut group), b"\x30\x07\0\x03s/a\0z");
-    publisher.write_all(&[0x62,2,0,4]).unwrap();
-    assert_eq!(receive(&mut publisher), [0x70,2,0,4]);
+    publisher.write_all(&[0x62, 2, 0, 4]).unwrap();
+    assert_eq!(receive(&mut publisher), [0x70, 2, 0, 4]);
 }
 
 #[test]
@@ -3177,11 +3205,17 @@ fn v5_shared_subscriptions() {
     let (_broker, addr) = start_broker_with_all_options(2, None, 1, false, true);
     let mut s1 = connect_v5(addr, "v5-sh-1");
     let mut s2 = connect_v5(addr, "v5-sh-2");
-    s1.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
-    s2.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+    s1.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    s2.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
 
     // Invalid $share filters -> 0x8f (Topic Filter Invalid)
-    for bad in [b"$share//a".as_slice(), b"$share/g/".as_slice(), b"$share/g".as_slice()] {
+    for bad in [
+        b"$share//a".as_slice(),
+        b"$share/g/".as_slice(),
+        b"$share/g".as_slice(),
+    ] {
         let mut pkt = vec![0x82, (6 + bad.len()) as u8, 0, 1, 0];
         pkt.extend_from_slice(&(bad.len() as u16).to_be_bytes());
         pkt.extend_from_slice(bad);
@@ -3190,9 +3224,11 @@ fn v5_shared_subscriptions() {
         assert_eq!(receive(&mut s1), b"\x90\x04\0\x01\0\x8f");
     }
 
-    s1.write_all(b"\x82\x13\0\x02\0\0\x0d$share/g/sh/t\0").unwrap();
+    s1.write_all(b"\x82\x13\0\x02\0\0\x0d$share/g/sh/t\0")
+        .unwrap();
     assert_eq!(receive(&mut s1), b"\x90\x04\0\x02\0\0");
-    s2.write_all(b"\x82\x13\0\x02\0\0\x0d$share/g/sh/t\0").unwrap();
+    s2.write_all(b"\x82\x13\0\x02\0\0\x0d$share/g/sh/t\0")
+        .unwrap();
     assert_eq!(receive(&mut s2), b"\x90\x04\0\x02\0\0");
 
     let mut pub_c = connect_v5(addr, "v5-sh-pub");
@@ -3220,7 +3256,8 @@ fn v5_shared_subscriptions() {
     assert!(s2.read(&mut [0u8; 64]).is_err());
 
     // Unsubscribe s1 -> all new messages go to s2.
-    s1.write_all(b"\xa2\x12\0\x03\0\0\x0d$share/g/sh/t").unwrap();
+    s1.write_all(b"\xa2\x12\0\x03\0\0\x0d$share/g/sh/t")
+        .unwrap();
     assert_eq!(receive(&mut s1), b"\xb0\x04\0\x03\0\0");
     pub_c.write_all(b"\x30\x08\0\x04sh/t\0x").unwrap();
     assert_eq!(receive(&mut s2), b"\x30\x08\0\x04sh/t\0x");
@@ -3275,8 +3312,13 @@ fn v5_no_local_after_remote_recipient_preserves_ack_order() {
     sender.write_all(b"\x82\x09\0\x01\0\0\x03a/b\x05").unwrap();
     assert_eq!(receive(&mut sender), [144, 4, 0, 1, 0, 1]);
     for (id, header) in [(1, 0x32), (2, 0x34), (3, 0x35)] {
-        sender.write_all(&make_publish(header, b"a/b", id, &[0, id as u8])).unwrap();
-        assert_eq!(receive(&mut sender), [if id == 1 {64} else {80}, 2, 0, id as u8]);
+        sender
+            .write_all(&make_publish(header, b"a/b", id, &[0, id as u8]))
+            .unwrap();
+        assert_eq!(
+            receive(&mut sender),
+            [if id == 1 { 64 } else { 80 }, 2, 0, id as u8]
+        );
         if id != 1 {
             sender.write_all(&[98, 2, 0, id as u8]).unwrap();
             assert_eq!(receive(&mut sender), [112, 2, 0, id as u8]);

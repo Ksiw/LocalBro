@@ -1,6 +1,6 @@
 # LocalBro 0.7.19 · проверка готовности Mio · 17 декабря 2026
 
-База 7aaaddb и локальные изменения переключения runner на Mio. Область проверки — запуск, остановка, конфигурация, WebSocket, маршрутизация и тесты. Вывод по исходникам и локальным проверкам. Файлы ядра ниже указаны относительно third_party/mqtt5/src/broker/reactor.
+База 7aaaddb и локальные изменения переключения runner на Mio. Область проверки — запуск, остановка, конфигурация, WebSocket, маршрутизация и тесты. Вывод по исходникам и локальным проверкам. Файлы ядра ниже указаны относительно crates/bro_core/src/broker/reactor.
 
 ## Решение о выпуске
 
@@ -42,9 +42,9 @@
 В CI добавлены отдельные проверки Clippy для библиотеки и стенда в обеих конфигурациях. Минимальная версия Rust 1.89 соответствует использованию `File::try_lock` при открытии снимка retained.
 
 ```sh
-cargo clippy --locked --manifest-path third_party/mqtt5/Cargo.toml --no-default-features --features security-preparation --lib -- -D warnings
+cargo clippy --locked --manifest-path crates/bro_core/Cargo.toml --no-default-features --features security-preparation --lib -- -D warnings
 cargo clippy --locked --manifest-path experiments/reactor/Cargo.toml --features security-preparation --all-targets -- -D warnings
-(cd third_party/mqtt5/src/broker/reactor && rustfmt --edition 2021 --check --config skip_children=true $(grep '^include!' mod.rs | cut -d'"' -f2))
+(cd crates/bro_core/src/broker/reactor && rustfmt --edition 2021 --check --config skip_children=true $(grep '^include!' mod.rs | cut -d'"' -f2))
 ```
 
 При проверке с `-D warnings` сохранены точечные `#[expect]` с обоснованиями, в том числе для совместимости публичных async-методов, длины обработчиков, числа аргументов и независимых флагов. Задачи декомпозиции ниже остаются открытыми. Во всех 12 подключаемых файлах rustfmt нашёл отличия. Массовое форматирование стоит провести отдельным коммитом.

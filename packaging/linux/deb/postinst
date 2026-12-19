@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+marker=/var/lib/localbro-access/install-pending
+if [ -f "$marker" ]; then
+    /usr/lib/localbro/configure-service install
+    rm -f -- "$marker"
+else
+    /usr/lib/localbro/configure-service upgrade
+fi

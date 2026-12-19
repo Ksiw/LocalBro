@@ -49,7 +49,7 @@ Orange Pi 4 LTS, 50 000 клиентов pair, MQTT 3.1.1 QoS 0, 7 байт, 3 �
 
 ### Следующая задача — параметры подписки MQTT 5
 
-Исходники в third_party/mqtt5/src/broker/reactor. Начать с обработки SUBSCRIBE в mod.rs и тестов experiments/reactor/tests/protocol.rs. Сейчас обработчик отклоняет ненулевые биты 2–5. Сначала добавить тесты, затем менять поведение.
+Исходники в crates/bro_core/src/broker/reactor. Начать с обработки SUBSCRIBE в mod.rs и тестов experiments/reactor/tests/protocol.rs. Сейчас обработчик отклоняет ненулевые биты 2–5. Сначала добавить тесты, затем менять поведение.
 
 1. [x] Разобрать QoS, No Local, Retain As Published и Retain Handling для каждого фильтра. Проверить недопустимые значения QoS и Retain Handling, зарезервированные биты и No Local с общей подпиской. Сохранить поведение MQTT 3.1.1.
 2. [x] Сохранить параметры в подписке и сессии RAM. При повторном SUBSCRIBE заменить опции, даже если QoS не изменился. Обновить индекс, маски и кеши. Проверить UNSUBSCRIBE, восстановление и смену владельца Client ID.
@@ -64,7 +64,7 @@ Orange Pi 4 LTS, 50 000 клиентов pair, MQTT 3.1.1 QoS 0, 7 байт, 3 �
 1. [x] Message Expiry для живой доставки, retained и офлайн-очереди, а также User Properties, Response Topic, Correlation Data, Content Type и Payload Format Indicator для PUBLISH (75 и 80 сетевых тестов прошли). Остаются свойства Will (кроме Will Delay).
 2. [x] Subscription Identifier и Shared Subscriptions (`$share/группа/фильтр`) с round-robin выбором одного получателя группы (77 и 82 сетевых тестов прошли).
 3. [x] Совместимость retained со снимками 0.7.18: `Snapshot::open` читает `.json` файлы формата 0.7.18 без изменения исходных файлов (тест `loads_legacy_0718_json_without_modifying_source` прошёл, 45 модульных тестов).
-4. [x] WS/WSS на `/mqtt` в ядре Mio ([ws.rs](third_party/mqtt5/src/broker/reactor/ws.rs), [mod.rs](third_party/mqtt5/src/broker/reactor/mod.rs), тест `ws_connect_pub_sub_on_mqtt_path`, 78 сетевых тестов прошли). Остаются штатные настройки TLS/ACL в MioBroker, мосты, управление и метрики.
+4. [x] WS/WSS на `/mqtt` в ядре Mio ([ws.rs](crates/bro_core/src/broker/reactor/ws.rs), [mod.rs](crates/bro_core/src/broker/reactor/mod.rs), тест `ws_connect_pub_sub_on_mqtt_path`, 78 сетевых тестов прошли). Остаются штатные настройки TLS/ACL в MioBroker, мосты, управление и метрики.
 5. [x] Финальный замер на Orange Pi 4 LTS (`192.168.0.17:22884`, 8 воркеров, MQTT 3.1.1, 7 байт, `batch 32`, `inflight 64`, 6 с): 64 пары QoS 0 — 4,83 млн/с (`31 744 096 / 31 744 096`), QoS 1 — 1,92 млн/с (`11 536 896 / 11 536 896`); 1024 пары QoS 0 — 3,73 млн/с (`35 954 368 / 35 954 368`, `drain_s: 4.825`, `unreceived_msgs: 0`). На `192.168.0.20` (`pi5max`, 8 воркеров, 64 пары, 6 с): QoS 0 — **7,62 млн/с** (`46 277 824 / 46 277 824`), QoS 1 — **1,20 млн/с** (`7 227 712 / 7 227 712`, `unreceived_msgs: 0`).
 6. [x] Устранение регрессии горячего пути (`DeliveryMeta`, `#[cold] #[inline(never)]` для `queue_publish_with_expiry` и `ws_process_input`, коммит `b5439c4`) и модульное разбиение `reactor/` на файлы ≤ 500 строк с проверкой в `build.rs` (коммит `815dd69`). Пройдено 78/78 сетевых тестов. Контрольный замер на Orange Pi 4 LTS (`192.168.0.17:22884`, 8 воркеров, MQTT 3.1.1, 64 пары, 7 байт, `batch 32`, `inflight 64`, 6 с): QoS 0 — **6,33 млн/с** (`pub_rate: 6,83 млн/с`, `41 022 336 / 41 022 336`, `unreceived_msgs: 0`), QoS 1 — **2,42 млн/с** (`14 505 440 / 14 505 440`, `unreceived_msgs: 0`). На Ryzen 7 7730U (8 воркеров, 64 пары, 4 с): QoS 0 — **20,36–20,46 млн/с**, QoS 1 — **8,88 млн/с**, `unreceived_msgs: 0`.
 
@@ -92,7 +92,7 @@ Orange Pi 4 LTS, 50 000 клиентов pair, MQTT 3.1.1 QoS 0, 7 байт, 3 �
 
 ## Отправная точка
 
-Запуск через localbro-reactor-experiment. Исходники ядра в текущем дереве лежат в third_party/mqtt5/src/broker/reactor. Тесты протокола в experiments/reactor/tests/protocol.rs. Проверять также модульные тесты в mqtt5. Прежний запуск тестов только из experiments/reactor их больше не охватывает.
+Запуск через localbro-reactor-experiment. Исходники ядра в текущем дереве лежат в crates/bro_core/src/broker/reactor. Тесты протокола в experiments/reactor/tests/protocol.rs. Проверять также модульные тесты в mqtt5. Прежний запуск тестов только из experiments/reactor их больше не охватывает.
 
 В архиве PLAN.md для ARM64, 64 издателей и 64 подписчиков, QoS 1, 4 рабочих потоков, 7 байт групповая обработка PUBACK дала 990 841 → 1 239 072 публикаций/с. В профиле 80a7d6 на dispatch пришлось 9,51%, на handle_packet 7,64%, на flush_ready_acks 1,60% выборок пользовательского кода. Это ориентир для одного сценария. Для нескольких получателей выигрыш ещё нужно проверить.
 
@@ -436,11 +436,11 @@ Will хранится в RAM у маршрутизатора. Сообщение
 
 ## Передача работы после 12f55e3
 
-Работать в mqtt_control_broker_reactors, ветка experiment/worker-reactors. Старый каталог mqtt_control_broker и порт 1883 не менять. Новые файлы могут быть вне индекса. Ядро в third_party/mqtt5/src/broker/reactor, команды ниже из experiments/reactor. Перед началом прочитать последние записи этого плана и MIO_PARITY.md, проверить git status. Старые флажки выше устарели.
+Работать в mqtt_control_broker_reactors, ветка experiment/worker-reactors. Старый каталог mqtt_control_broker и порт 1883 не менять. Новые файлы могут быть вне индекса. Ядро в crates/bro_core/src/broker/reactor, команды ниже из experiments/reactor. Перед началом прочитать последние записи этого плана и MIO_PARITY.md, проверить git status. Старые флажки выше устарели.
 
 1. Will при перегрузке. В will.rs сохранять только возвращённый Full(Deliver) конкретного потока. Не повторять publish, изменение retained, ACL и запись постоянным сессиям. Сохранять FIFO, ограничить память, будить поток без ожидания места под блокировкой маршрутизатора. В mod.rs повторять после чтения канала. Считать отложенные, повторно поставленные и потерянные доставки. Проверить сценарий повторного Full, порядок, обнуление очереди и лимиты.
 2. Локальная приёмка на loopback. Собрать cargo build --release --offline. В каждом опыте отдельный процесс, все CONNACK до обрыва, подписчик до начала опыта. 1000, 5000, 10000 устройств, QoS 0/1/2, retained вкл/выкл. Сверить уникальные номера, завершить PUBACK и PUBREC/PUBREL/PUBCOMP. Новый подписчик проверяет retained. Проверять PING и независимую публикацию, пики RSS, счётчики после остановки. Нулевые потери без наблюдаемого Full не доказывают работу повтора.
-3. Регрессии. cargo test --offline --test protocol и повтор с --features security-preparation. Модульные тесты из этого же каталога через cargo test --offline --manifest-path ../../third_party/mqtt5/Cargo.toml --no-default-features --features reactor --lib broker::reactor, повторить с security-preparation вместо reactor.
+3. Регрессии. cargo test --offline --test protocol и повтор с --features security-preparation. Модульные тесты из этого же каталога через cargo test --offline --manifest-path ../../crates/bro_core/Cargo.toml --no-default-features --features reactor --lib broker::reactor, повторить с security-preparation вместо reactor.
 4. Затем MQTT 5. Начать с No Local, Retain As Published и Retain Handling. Хранить опции подписки при восстановлении сессии, учитывать в быстром и обычном маршрутах, инвалидировать кеш при изменении. Проверить одинаковые и пересекающиеся фильтры, повторную подписку, смену владельца и MQTT 3.1.1. Далее Message Expiry, свойства PUBLISH и Will, Subscription Identifier, группы $share. По каждому этапу обновлять таблицу паритета.
 5. После протокола — совместимость retained, WS/WSS, существующие мосты и управление. Не начинать интеграцию без решения пользователя. Измерения ARM отдельно, изолированный порт 22884 на Orange Pi, генератор на большой машине, 7 байт без балансировки, одинаковые параметры до и после. Не выдавать один пик за устойчивую скорость.
 

@@ -108,7 +108,7 @@ fn occupied_mqtt_port_is_reported_in_the_selected_language() {
     let lang = crate::i18n::LangPack::ru();
     let mut controller = BrokerController::new(&lang).expect("controller");
 
-    let config = mqtt5::broker::config::BrokerConfig::default().with_bind_address(addr);
+    let config = bro_core::broker::config::BrokerConfig::default().with_bind_address(addr);
     let error = controller
         .start(config)
         .expect_err("port is already occupied");
@@ -118,5 +118,15 @@ fn occupied_mqtt_port_is_reported_in_the_selected_language() {
         error.contains(&lang.console_text.io_address_in_use),
         "{error}"
     );
+    for code in ["en", "zh", "es", "de", "fr", "ru"] {
+        let pack = crate::i18n::LangPack::load(code).unwrap();
+        controller.set_language(&pack);
+        let status = controller.status_error().unwrap();
+        assert!(status.contains(&addr.to_string()), "{status}");
+        assert!(
+            status.contains(&pack.console_text.io_address_in_use),
+            "{status}"
+        );
+    }
     assert!(!controller.is_running());
 }

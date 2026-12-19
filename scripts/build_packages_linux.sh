@@ -29,20 +29,7 @@ Maintainer: ${MAINTAINER}
 Description: ${DISPLAY_NAME}
  ${DESCRIPTION}
 EOF
-  cat > "${pkg_root}/DEBIAN/postinst" <<'EOF'
-#!/bin/sh
-set -e
-/usr/lib/localbro/configure-service
-EOF
-  cat > "${pkg_root}/DEBIAN/prerm" <<'EOF'
-#!/bin/sh
-set -e
-if [ "$1" = "remove" ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl stop localbro.service || true
-    systemctl disable localbro.service || true
-fi
-EOF
-  chmod 0755 "${pkg_root}/DEBIAN/postinst" "${pkg_root}/DEBIAN/prerm"
+  install -m 0755 "${ROOT_DIR}/packaging/linux/deb/"{preinst,postinst,prerm,postrm} "${pkg_root}/DEBIAN/"
   local out_file="${OUT_DIR}/${APP_ID}_${version}_${arch}.deb"
   dpkg-deb --build --threads-max=1 --root-owner-group "${pkg_root}" "${out_file}"
   log "Built ${out_file}"
@@ -88,12 +75,10 @@ mkdir -p %{buildroot}
 cp -a usr %{buildroot}/
 
 %post
-/usr/lib/localbro/configure-service
+$(cat "${ROOT_DIR}/packaging/linux/rpm.post")
 
 %preun
-if [ \$1 -eq 0 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now localbro.service >/dev/null 2>&1 || true
-fi
+$(cat "${ROOT_DIR}/packaging/linux/rpm.preun")
 
 %files
 /usr/bin/${BIN_NAME}
@@ -135,21 +120,7 @@ build_arch_pkg() {
   local out_file="${OUT_DIR}/${APP_ID}-${version}-1-${package_arch}.pkg.tar.zst"
   rm -rf "${arch_root}"
   stage_rootfs "${pkg_root}" "${binary_path}" "/usr/lib/systemd/system"
-  cat > "${pkg_root}/.INSTALL" <<'EOF'
-post_install() {
-  /usr/lib/localbro/configure-service
-}
-
-post_upgrade() {
-  post_install
-}
-
-pre_remove() {
-  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now localbro.service || true
-  fi
-}
-EOF
+  install -m 0644 "${ROOT_DIR}/packaging/linux/arch.install" "${pkg_root}/.INSTALL"
   cat > "${pkg_root}/.PKGINFO" <<EOF
 pkgname = ${APP_ID}
 pkgbase = ${APP_ID}

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# dpkg calls install even when config files survived a previous remove.
+if [ "$1" = install ]; then
+    install -d -o root -g root -m 0755 /var/lib/localbro-access
+    touch /var/lib/localbro-access/install-pending
+fi

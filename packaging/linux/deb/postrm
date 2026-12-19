@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+    rm -rf -- /var/lib/localbro /var/lib/localbro-access
+    if [ ! -L /etc/localbro ]; then
+        rm -f -- /etc/localbro/broker.json
+        rmdir /etc/localbro 2>/dev/null || true
+    fi
+fi

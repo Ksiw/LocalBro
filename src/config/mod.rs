@@ -1,12 +1,12 @@
 //! Broker configuration: types, loading, saving, validation.
 //!
 //! Sub-modules:
-//! - [`mqtt_builder`] – builds a `mqtt5::BrokerConfig` from [`StandaloneBrokerConfig`].
+//! - [`mqtt_builder`] – builds a `bro_core::BrokerConfig` from [`StandaloneBrokerConfig`].
 //! - [`users`] – user/ACL CRUD and password helpers.
 
 use std::path::{Path, PathBuf};
 
-use mqtt5::broker::config::BrokerConfig;
+use bro_core::broker::config::BrokerConfig;
 use serde::{Deserialize, Serialize};
 
 mod files;
@@ -112,7 +112,7 @@ impl BrokerUser {
             self.password_hash.clear();
             return Ok(());
         }
-        let hash = mqtt5::broker::auth::PasswordAuthProvider::hash_password(trimmed)
+        let hash = bro_core::broker::auth::PasswordAuthProvider::hash_password(trimmed)
             .map_err(|e| e.to_string())?;
         self.password_hash = hash;
         self.password.clear();
@@ -260,7 +260,7 @@ pub enum LoadedConfig {
     RawMqtt5(Box<BrokerConfig>),
 }
 
-/// Loads either a standalone JSON config or a raw `mqtt5::BrokerConfig`.
+/// Loads either a standalone JSON config or a raw `bro_core::BrokerConfig`.
 pub fn load_config_file(
     path: &Path,
     text: &crate::i18n::ConsoleText,
@@ -274,7 +274,7 @@ pub fn load_config_file(
         )
     })?;
 
-    // A raw mqtt5::broker::BrokerConfig is also accepted (for example from mqtt_control_rs --managed).
+    // A raw bro_core::broker::BrokerConfig is also accepted (for example from mqtt_control_rs --managed).
     if val.get("bind_addresses").is_some() {
         let cfg: BrokerConfig =
             serde_json::from_value(val).map_err(|e| text.diagnostic(&text.config_invalid, e))?;

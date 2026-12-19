@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::io::{Error, ErrorKind};
 use std::path::Path;
 
-use mqtt5::MqttError;
+use bro_core::MqttError;
 
 use super::{message, ConsoleText};
 

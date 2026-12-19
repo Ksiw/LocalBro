@@ -1,0 +1,13 @@
+post_install() {
+  /usr/lib/localbro/configure-service install
+}
+
+post_upgrade() {
+  /usr/lib/localbro/configure-service upgrade
+}
+
+pre_remove() {
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now localbro.service || true
+  fi
+}

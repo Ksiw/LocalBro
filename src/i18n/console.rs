@@ -265,7 +265,7 @@ console_text! {
     daemon_wait_failed: ["Failed while waiting for the daemon: {}", "Ошибка при ожидании запуска демона: {}", "等待守护进程时出错：{}", "Error al esperar al daemon: {}", "Fehler beim Warten auf den Daemon: {}", "Erreur lors de l’attente du démon : {}"],
     daemon_early_exit: ["Daemon exited before opening its control socket ({})", "Демон завершился до открытия сокета управления ({})", "守护进程在打开控制套接字前退出（{}）", "El daemon terminó antes de abrir su socket de control ({})", "Daemon wurde vor dem Öffnen des Steuerungssockets beendet ({})", "Le démon s’est arrêté avant l’ouverture du socket de contrôle ({})"],
     daemon_start_timeout: ["Timed out waiting for the daemon to start", "Время ожидания запуска демона истекло", "等待守护进程启动超时", "Se agotó el tiempo de espera para iniciar el daemon", "Zeitüberschreitung beim Start des Daemons", "Délai d’attente du démarrage du démon dépassé"],
-    io_address_in_use: ["Address or port already in use", "Адрес или порт уже занят", "地址或端口已被占用", "La dirección o el puerto ya están en uso", "Adresse oder Port bereits belegt", "Adresse ou port déjà utilisé"],
+    io_address_in_use: ["Address or port already in use", "Порт занят", "地址或端口已被占用", "La dirección o el puerto ya están en uso", "Adresse oder Port bereits belegt", "Adresse ou port déjà utilisé"],
     io_permission_denied: ["Access denied", "Нет доступа", "访问被拒绝", "Acceso denegado", "Zugriff verweigert", "Accès refusé"],
     io_timeout: ["Operation timed out", "Истекло время ожидания", "操作超时", "Se agotó el tiempo de espera", "Zeitüberschreitung", "Délai d’attente dépassé"],
     io_address_unavailable: ["Address unavailable", "Адрес недоступен", "地址不可用", "Dirección no disponible", "Adresse nicht verfügbar", "Adresse indisponible"],

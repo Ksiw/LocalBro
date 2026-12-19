@@ -80,6 +80,36 @@ jobs:
           done
           sudo journalctl -u localbro.service -n 40 --no-pager
           exit 1
+      - name: Check DEB removal, reinstall with a busy port, upgrade and purge
+        shell: bash
+        run: |
+          sudo dpkg --remove localbro
+          sudo test -f /var/lib/localbro/broker.json
+          python3 - <<'PYTEST'
+          import socket
+          import subprocess as sp
+          from pathlib import Path
+          with socket.socket() as busy:
+              busy.bind(('127.0.0.1', 1883))
+              busy.listen()
+              sp.run(['sudo', 'dpkg', '-i', str(next(Path('dist').glob('*_amd64.deb')))], check=True)
+              sp.run(['systemctl', 'is-enabled', '--quiet', 'localbro.service'], check=True)
+              sp.run(['python3', 'scripts/check_package_tui.py', '1883', 'Address or port already in use'], check=True)
+          PYTEST
+          localbro ctl start
+          localbro ctl status | grep -F RUNNING
+          sudo systemctl disable --now localbro.service
+          sudo dpkg -i dist/*_amd64.deb
+          if systemctl is-enabled --quiet localbro.service || systemctl is-active --quiet localbro.service; then
+            exit 1
+          fi
+          sudo mkdir -p /etc/localbro
+          sudo touch /etc/localbro/broker.json /etc/localbro/keep
+          sudo dpkg --purge localbro
+          sudo test ! -e /var/lib/localbro
+          sudo test ! -e /var/lib/localbro-access
+          sudo test ! -e /etc/localbro/broker.json
+          sudo test -f /etc/localbro/keep
       - uses: actions/upload-artifact@v6
         with:
           name: localbro-release
@@ -109,6 +139,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Config initialization failed" }
           & $binary --check $config
           if ($LASTEXITCODE -ne 0) { throw "Config validation failed" }
+
+          $data = Join-Path $env:LOCALAPPDATA 'LocalBro'
+          if (Test-Path $data) { throw 'Expected a clean runner profile' }
+          New-Item -ItemType Directory -Path $data | Out-Null
+          Copy-Item $config (Join-Path $data 'broker.json')
+          $daemon = Start-Process -FilePath $binary -ArgumentList '--headless' -PassThru
+          for ($i = 0; $i -lt 30; $i++) {
+            & $binary ctl status
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          if ($i -eq 30) { throw 'Daemon did not start' }
+          $uninstall = Join-Path $location 'uninstall.exe'
+          $result = Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or !$daemon.WaitForExit(10000)) { throw 'Shutdown failed' }
+          if ((Test-Path $data) -or (Test-Path $binary)) { throw 'Silent uninstall incomplete' }
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$location" -Wait -PassThru
+          if ($setup.ExitCode -ne 0 -or !(Test-Path $binary)) { throw 'Reinstall failed' }
+          Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait
 
   publish:
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')

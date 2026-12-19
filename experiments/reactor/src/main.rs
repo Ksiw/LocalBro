@@ -1,7 +1,7 @@
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn main() -> io::Result<()> {
@@ -40,10 +40,15 @@ fn main() -> io::Result<()> {
                 "snapshot interval must be positive",
             ));
         }
-        Some((std::path::Path::new(directory), Duration::from_secs(interval)))
-    } else { None };
+        Some((
+            std::path::Path::new(directory),
+            Duration::from_secs(interval),
+        ))
+    } else {
+        None
+    };
     let stopping = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stopping))?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stopping))?;
-    mqtt5::broker::reactor::run_experiment(address, count, snapshot, stopping)
+    bro_core::broker::reactor::run_experiment(address, count, snapshot, stopping)
 }

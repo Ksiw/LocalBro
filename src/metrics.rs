@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use mqtt5::broker::sys_topics::BrokerStats;
+use bro_core::broker::sys_topics::BrokerStats;
 use serde::{Deserialize, Serialize};
 
 pub const HISTORY_LEN: usize = 60;

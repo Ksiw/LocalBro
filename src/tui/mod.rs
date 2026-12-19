@@ -187,8 +187,8 @@ pub fn run_tui(
         (connected && explicit_language).then(|| (settings.language.clone(), lang.clone()));
     let mut state = TuiState::new(settings, config_path, runtime_dir, socket_path, lang);
     if connected {
-        state.poll_backend(&mut backend);
         state.status_line = state.lang.status_daemon_connected.clone();
+        state.poll_backend(&mut backend);
         if let Some((code, lang)) = requested_language {
             state.set_language(&backend, code, lang);
         }

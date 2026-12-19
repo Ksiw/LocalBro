@@ -25,7 +25,6 @@ case "$installer_uid" in
 esac
 # Keep the old configuration in /etc for rollback. Stage outside the service
 # account's writable directory before moving the copy into place.
-first_install=false
 if [ ! -e /var/lib/localbro/broker.json ] && [ -f /etc/localbro/broker.json ]; then
     staged=$(mktemp /var/lib/.localbro-config.XXXXXXXX)
     trap 'rm -f -- "$staged"' EXIT
@@ -33,11 +32,10 @@ if [ ! -e /var/lib/localbro/broker.json ] && [ -f /etc/localbro/broker.json ]; t
     mv -nT -- "$staged" /var/lib/localbro/broker.json
 elif [ ! -e /var/lib/localbro/broker.json ]; then
     runuser -u localbro -- /usr/bin/localbro --init /var/lib/localbro/broker.json
-    first_install=true
 fi
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload
-    if [ "$first_install" = true ]; then
+    if [ "$1" = install ]; then
         systemctl enable --now localbro.service
     else
         systemctl try-restart localbro.service

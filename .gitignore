@@ -9,7 +9,7 @@ __pycache__/
 *.py[cod]
 
 # Runtime retained snapshots and temporary atomic-write files
-/third_party/mqtt5/mqtt_storage/
+/crates/bro_core/mqtt_storage/
 
 # Local benchmark output
 /experiments/reactor/profiles/
