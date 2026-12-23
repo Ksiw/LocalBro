@@ -2,7 +2,9 @@
 
 # LocalBro
 
-**High-performance MQTT 5.0 / 3.1.1 broker for single-board computers and embedded Linux systems**
+**One of the fastest MQTT brokers written in Rust (MQTT 5.0 / 3.1.1)**
+
+7-broker benchmark (LocalBro v0.7.18): [English](https://dev.to/hiki_stewart_375ddb31dff8/introducing-localbro-a-rust-mqtt-broker-with-a-tui-cli-and-a-7-broker-performance-benchmark-47pb) · [Русский](https://habr.com/ru/articles/1117110/)
 
 [![Protocol](https://img.shields.io/badge/MQTT-5.0%20%7C%203.1.1-blue?style=flat-square)](#features)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green?style=flat-square)](LICENSE-MIT)
