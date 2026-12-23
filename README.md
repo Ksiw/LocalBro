@@ -12,7 +12,7 @@
 
 **[English](#english)** · **[Русский](#русский)**
 
-Part of the **[MQTT Control RS](https://mqtt-control-rs.ru)** ecosystem · Open-source binary releases for **Linux** and **Windows**
+Part of the **[MQTT Control RS](https://mqtt-control-rs.pages.dev/)** ecosystem · Open-source binary releases for **Linux** and **Windows**
 
 </div>
 
@@ -57,7 +57,7 @@ On Windows, the control listener uses `127.0.0.1:19883`. The daemon and CLI must
 
 ### Download & Install
 
-Download the latest Linux packages and Windows installer from **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** or **[mqtt-control-rs.ru/en/localbro](https://mqtt-control-rs.ru/en/localbro)**.
+Download the latest Linux packages and Windows installer from **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** or **[mqtt-control-rs.pages.dev/en/localbro/](https://mqtt-control-rs.pages.dev/en/localbro/)**.
 
 #### Linux
 
@@ -148,7 +148,7 @@ cargo test --locked
 
 ### Скачать и установить
 
-Свежие пакеты для Linux и установщик для Windows доступны в разделе **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** и на сайте **[mqtt-control-rs.ru/ru/localbro](https://mqtt-control-rs.ru/ru/localbro)**.
+Свежие пакеты для Linux и установщик для Windows доступны в разделе **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** и на сайте **[mqtt-control-rs.pages.dev/ru/localbro/](https://mqtt-control-rs.pages.dev/ru/localbro/)**.
 
 #### Linux
 
