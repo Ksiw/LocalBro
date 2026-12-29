@@ -55,6 +55,12 @@ The built-in terminal user interface (TUI) lets you configure the broker, manage
 
 On Windows, the control listener uses `127.0.0.1:19883`. The daemon and CLI must run under the same Windows account. The daemon stores a new DPAPI protected control token at `%LOCALAPPDATA%\LocalBro\localbro.ctl` on each start. If you override the token path with `--socket`, use the same path for the daemon and CLI.
 
+### Slow subscribers and QoS 0
+
+Each connected subscriber has a bounded output queue. When a subscriber falls behind, newer deliveries can evict its oldest queued QoS 0 messages. The broker keeps the remaining messages in arrival order and counts skipped messages in `output_drops`. Queue pressure at that subscriber alone does not pause the publisher for QoS 0. Worker queues still apply backpressure under load.
+
+Eviction applies to complete messages waiting for encoding. Bytes already encoded or handed to TCP reach the reader first. QoS 1 and 2 messages are protected from eviction. If a new QoS 0 message cannot fit, the broker skips it. The queue spans all topics on the connection.
+
 ### Download & Install
 
 Download the latest Linux packages and Windows installer from **[LocalBro Releases](https://github.com/Ksiw/LocalBro/releases/latest)** or **[mqtt-control-rs.pages.dev/en/localbro/](https://mqtt-control-rs.pages.dev/en/localbro/)**.
@@ -145,6 +151,12 @@ cargo test --locked
 - **Bridge (мост):** проброс топиков к внешнему MQTT-брокеру с поддержкой TLS.
 - **Фоновый демон и CLI-автоматизация:** управление через сокет (`localbro ctl ...`, `--json`, pipe `ctl -`), сохранение состояния брокера (`auto_start`) между перезапусками.
 - **6 языков интерфейса:** `ru`, `en`, `zh`, `es`, `de`, `fr` (переключение на лету командой `lang`).
+
+### Медленные подписчики и QoS 0
+
+У каждого подключённого подписчика своя ограниченная очередь. Когда подписчик отстаёт, новые доставки могут вытеснять его старейшие ожидающие сообщения QoS 0. Оставшиеся сообщения сохраняют порядок. Брокер учитывает пропуски в `output_drops`. Переполнение у одного подписчика само по себе не ставит издателя QoS 0 на паузу. При общей перегрузке продолжают действовать ограничения очередей воркеров.
+
+Вытесняются только целые сообщения, ожидающие кодирования. Уже закодированные или переданные TCP данные читатель получит раньше. QoS 1 и 2 защищены от вытеснения. Если новое сообщение QoS 0 не помещается, брокер пропускает его. Очередь общая для топиков одного соединения.
 
 ### Скачать и установить
 

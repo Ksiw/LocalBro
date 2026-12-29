@@ -60,6 +60,7 @@ impl Delivery {
     }
 
     pub(super) fn blocked_token(&self, mut blocked: impl FnMut(usize) -> bool) -> Option<usize> {
+        if self.qos == 0 { return None; }
         match &self.topic {
             DeliveryTopic::Group(g) => g.members.iter().map(|m| m.0).find(|&t| blocked(t)),
             _ => blocked(self.token).then_some(self.token),
@@ -175,6 +176,7 @@ impl Frames {
                 touched.push(token);
             }
             let result = if qos == 0
+                && client.output.len() - client.written < MAX_CLIENT_OUTPUT / 8
                 && client.pending.is_empty()
                 && !client
                     .aliases
@@ -193,7 +195,7 @@ impl Frames {
                         meta: DeliveryMeta::new(None, 0, None, None),
                         ack_index: 0,
                     },
-                    shared,
+                    &shared.metrics,
                 )
             };
             if required {
@@ -265,7 +267,7 @@ mod tests {
         assert!(!batches.required.contains(64));
         let work = &batches.queues[64][0];
         assert_eq!(work.weight(), 128);
-        assert_eq!(work.blocked_token(|token| token == 127), Some(127));
+        assert_eq!(work.blocked_token(|token| token == 127), None);
     }
 }
 

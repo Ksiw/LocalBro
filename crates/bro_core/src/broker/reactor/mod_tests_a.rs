@@ -347,3 +347,31 @@ fn plain_client_keeps_optional_handshakes_out_of_line() {
     // Guard the per-slot cost even in builds with TLS and authentication.
     assert!(std::mem::size_of::<Client>() <= 1024);
 }
+
+#[test]
+fn full_subscriber_queue_evicts_oldest_qos0_and_preserves_order() {
+    fn message(id: u8, qos: u8) -> Delivery {
+        Delivery {
+            token: 1, ack_index: 0, topic: (&Arc::<str>::from("x")).into(),
+            payload: Payload::from(&[id][..]), qos, retain: false,
+            meta: DeliveryMeta::new(None, 0, None, None),
+        }
+    }
+    let mut c = test_client();
+    let metrics = pressure::Metrics::default();
+    let size = message(0, 0).queue_size();
+    // Simulate partially written bytes plus four queue slots of byte budget.
+    c.output.resize(MAX_CLIENT_OUTPUT - 4 * size + 1, 0xaa);
+    c.written = 1;
+    c.v5_receive_maximum = 0;
+    for (id, qos) in [(1, 1), (2, 0), (3, 2), (4, 0), (5, 0)] {
+        c.deliver(message(id, qos), &metrics).unwrap();
+    }
+    assert_eq!(metrics.output_drops.load(Ordering::Relaxed), 1);
+    assert_eq!(c.pending_bytes, 4 * size);
+    assert!(c.output.iter().all(|&b| b == 0xaa));
+    for expected in [1, 3, 4, 5] {
+        let (_, delivery) = c.pending.oldest().pop_front().unwrap();
+        assert_eq!(&delivery.payload[..], &[expected]);
+    }
+}

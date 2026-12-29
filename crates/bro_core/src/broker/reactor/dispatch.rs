@@ -294,7 +294,7 @@ fn dispatch(
             let completion = delivery.meta.take_completion();
             let result = if let Some(client) = recipient.as_deref_mut() {
                 let bytes = delivery.payload.len();
-                let result = client.deliver(delivery, shared);
+                let result = client.deliver(delivery, &shared.metrics);
                 if result.is_ok() {
                     sent += 1;
                     sent_bytes += bytes;

@@ -49,7 +49,7 @@ struct Client {
     keepalive: Duration,
     last_activity: Instant,
     subscriptions: HashSet<String>,
-    pending: VecDeque<Delivery>,
+    pending: DeliveryQueue,
     pending_bytes: usize,
     inflight: outgoing::Outgoing,
     incoming_ids: masks::PacketIds,
@@ -60,6 +60,42 @@ struct Client {
     pending_pubrec: VecDeque<u16>,
     serial_pubrec: bool,
     next_id: u16,
+}
+
+// Separate rings give O(1) removal of the oldest QoS 0 even in mixed traffic.
+// Sequence numbers restore arrival order when both rings contain messages.
+#[derive(Default)]
+struct DeliveryQueue {
+    best_effort: VecDeque<(u64, Delivery)>,
+    required: VecDeque<(u64, Delivery)>,
+    sequence: u64,
+}
+
+impl DeliveryQueue {
+    fn len(&self) -> usize { self.required.len() + self.best_effort.len() }
+    fn is_empty(&self) -> bool { self.len() == 0 }
+
+    fn push(&mut self, delivery: Delivery) {
+        let queue = if delivery.qos == 0 { &mut self.best_effort } else { &mut self.required };
+        queue.push_back((self.sequence, delivery));
+        self.sequence += 1;
+    }
+
+    fn oldest(&mut self) -> &mut VecDeque<(u64, Delivery)> {
+        match (self.best_effort.front(), self.required.front()) {
+            (Some((first, _)), Some((second, _))) if first > second => &mut self.required,
+            (None, _) => &mut self.required,
+            _ => &mut self.best_effort,
+        }
+    }
+}
+
+impl Delivery {
+    fn queue_size(&self) -> usize {
+        // Include the maximum fixed header, packet ID and MQTT 5 property headers.
+        26 + self.topic.len() + self.payload.len()
+            + self.meta.v5().and_then(|m| m.props.as_ref()).map_or(0, |p| p.len())
+    }
 }
 
 impl Client {
@@ -105,7 +141,7 @@ impl Client {
             keepalive: Duration::ZERO,
             last_activity: Instant::now(),
             subscriptions: HashSet::new(),
-            pending: VecDeque::new(),
+            pending: DeliveryQueue::default(),
             pending_bytes: 0,
             inflight: outgoing::Outgoing::default(),
             incoming_ids: masks::PacketIds::default(),
@@ -259,28 +295,31 @@ impl Client {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.ws.is_some() {
-            self.ws_frame_output();
-        }
-        self.big_output |= self.output.len() >= LARGE_BUFFER;
-        while self.written < self.output.len() {
-            match self.stream.write(&self.output[self.written..]) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(n) => {
-                    self.written += n;
-                    self.written_total += n as u64;
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) => return Err(e),
+        loop {
+            if self.ws.is_some() {
+                self.ws_frame_output();
             }
+            self.big_output |= self.output.len() >= LARGE_BUFFER;
+            while self.written < self.output.len() {
+                match self.stream.write(&self.output[self.written..]) {
+                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(n) => {
+                        self.written += n;
+                        self.written_total += n as u64;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => return self.stream.flush_encrypted(),
+                    Err(e) => return Err(e),
+                }
+            }
+            if self.written == self.output.len() {
+                self.output.clear();
+                if let Some(ws) = &mut self.ws { ws.framed_end = 0; }
+                self.written = 0;
+            }
+            self.drain_pending()?;
+            if self.output.is_empty() { break; }
         }
-        if self.written == self.output.len() {
-            self.output.clear();
-            if let Some(ws) = &mut self.ws { ws.framed_end = 0; }
-            self.written = 0;
-        }
-        self.stream.flush_encrypted()?;
-        Ok(())
+        self.stream.flush_encrypted()
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -366,21 +405,20 @@ impl Client {
         Ok(())
     }
 
-    fn deliver(&mut self, delivery: Delivery, shared: &Shared) -> io::Result<()> {
-        let size = 9usize
-            .saturating_add(delivery.topic.len())
-            .saturating_add(delivery.payload.len());
-        if self.pending.len() >= MAX_PENDING_DELIVERIES
-            || self
-                .output
-                .len()
-                .saturating_sub(self.written)
-                .saturating_add(self.pending_bytes)
-                .saturating_add(size)
-                > MAX_CLIENT_OUTPUT
-        {
+    fn deliver(&mut self, delivery: Delivery, metrics: &pressure::Metrics) -> io::Result<()> {
+        let size = delivery.queue_size();
+        let output = self.output.len() - self.written;
+        let available = MAX_CLIENT_OUTPUT.saturating_sub(output);
+        while self.pending.len() >= MAX_PENDING_DELIVERIES || size + self.pending_bytes > available {
+            if size <= available {
+                if let Some((_, old)) = self.pending.best_effort.pop_front() {
+                    self.pending_bytes -= old.queue_size();
+                    metrics.output_drops.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+            }
             if delivery.qos == 0 {
-                shared.metrics.output_drops.fetch_add(1, Ordering::Relaxed);
+                metrics.output_drops.fetch_add(1, Ordering::Relaxed);
                 return Ok(());
             }
             return Err(io::Error::new(
@@ -389,16 +427,15 @@ impl Client {
             ));
         }
         // Never bypass a queued message, even for QoS 0.
-        if self.pending.is_empty()
+        if self.pending.is_empty() && (delivery.qos > 0 || output < MAX_CLIENT_OUTPUT / 8)
             && (delivery.qos == 0 || self.inflight.len() < usize::from(self.v5_receive_maximum))
         {
             return self.encode_delivery(&delivery);
         }
         self.pending_bytes += size;
-        self.pending.push_back(delivery);
-        if self.pending.len() > shared.metrics.max_pending.load(Ordering::Relaxed) {
-            shared
-                .metrics
+        self.pending.push(delivery);
+        if self.pending.len() > metrics.max_pending.load(Ordering::Relaxed) {
+            metrics
                 .max_pending
                 .fetch_max(self.pending.len(), Ordering::Relaxed);
         }
@@ -406,12 +443,14 @@ impl Client {
     }
 
     fn drain_pending(&mut self) -> io::Result<()> {
-        while let Some(delivery) = self.pending.front() {
+        while self.output.len() - self.written < MAX_CLIENT_OUTPUT / 8 {
+            let queue = self.pending.oldest();
+            let Some((_, delivery)) = queue.front() else { break };
             if delivery.qos > 0 && self.inflight.len() >= usize::from(self.v5_receive_maximum) {
                 break;
             }
-            let delivery = self.pending.pop_front().unwrap();
-            self.pending_bytes -= 9 + delivery.topic.len() + delivery.payload.len();
+            let (_, delivery) = queue.pop_front().unwrap();
+            self.pending_bytes -= delivery.queue_size();
             self.encode_delivery(&delivery)?;
         }
         Ok(())
