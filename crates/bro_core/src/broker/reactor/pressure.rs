@@ -16,6 +16,11 @@ pub(super) struct Metrics {
     pub will_requeued: AtomicU64,
     pub channel_drops: AtomicU64,
     pub missing_recipient: AtomicU64,
+    pub takeovers: AtomicU64,
+    pub takeover_closed: AtomicU64,
+    pub takeover_gone: AtomicU64,
+    pub takeover_peak: AtomicUsize,
+    pub takeover_wake_errors: AtomicU64,
     pub pauses: AtomicU64,
     pub fanout_pauses: AtomicU64,
     pub required_retries: AtomicU64,
@@ -56,6 +61,14 @@ impl Metrics {
     }
 
     pub fn report(&self) {
+        eprintln!(
+            "takeover: queued={} closed={} already_gone={} peak_pending={} wake_errors={}",
+            self.takeovers.load(Ordering::Relaxed),
+            self.takeover_closed.load(Ordering::Relaxed),
+            self.takeover_gone.load(Ordering::Relaxed),
+            self.takeover_peak.load(Ordering::Relaxed),
+            self.takeover_wake_errors.load(Ordering::Relaxed),
+        );
         eprintln!(
             "delivery: required_retries={} required_queue_disconnects={} recipient_errors={}",
             self.required_retries.load(Ordering::Relaxed),

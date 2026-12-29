@@ -36,11 +36,18 @@ fn finish_connect(
     }
     if let Some(previous) = router.connections.get(&client_id).copied() {
         let target = &shared.workers[previous.worker];
-        target
-            .sender
-            .try_send(Work::Disconnect(previous.token))
-            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "client takeover queue full"))?;
-        target.wake.wake()?;
+        let mut pending = target.takeovers.lock().unwrap();
+        // Holding the queue lock until wake succeeds lets us roll back on error.
+        // The worker releases this lock before taking the router lock.
+        if pending.is_empty() {
+            if let Err(error) = target.wake.wake() {
+                shared.metrics.takeover_wake_errors.fetch_add(1, Ordering::Relaxed);
+                return Err(error);
+            }
+        }
+        pending.push(previous.token);
+        shared.metrics.takeovers.fetch_add(1, Ordering::Relaxed);
+        shared.metrics.takeover_peak.fetch_max(pending.len(), Ordering::Relaxed);
     }
     // Clean Start controls resumption, not the lifetime of the new session.
     router.expire_due(Instant::now(), shared);

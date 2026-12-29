@@ -403,6 +403,7 @@ fn full_worker_retries_wills_in_order_without_repeating_accepted_batches() {
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
+            takeovers: Default::default(),
         }],
         metrics: pressure::Metrics::default(),
         experimental_qos2: true,
@@ -444,7 +445,7 @@ fn full_worker_retries_wills_in_order_without_repeating_accepted_batches() {
     assert_eq!(shared.metrics.will_requeued.load(Ordering::Relaxed), 2);
     shared.workers[0]
         .sender
-        .try_send(Work::Disconnect(99))
+        .try_send(Work::Shutdown)
         .unwrap();
     wills.bytes = MAX_RETRY_BYTES;
     wills.send(&shared, 0, make(4));

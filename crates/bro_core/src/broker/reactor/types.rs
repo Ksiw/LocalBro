@@ -419,7 +419,6 @@ enum Work {
     Shutdown,
     Connect(std::net::TcpStream, transport::TransportMode, Instant),
     Deliver(Vec<Delivery>),
-    Disconnect(usize),
     #[cfg(feature = "security-preparation")]
     AuthCompleted(security::AuthCompletion),
 }
@@ -430,6 +429,8 @@ struct WorkerHandle {
     notified: AtomicBool,
     retry_will: AtomicBool,
     retry_qos2: AtomicBool,
+    // At most one token per displaced connection, independent of delivery capacity.
+    takeovers: Mutex<Vec<usize>>,
     connecting: AtomicUsize,
     depth: AtomicUsize,
     sender: mpsc::SyncSender<Work>,

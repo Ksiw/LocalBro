@@ -316,6 +316,17 @@ impl WorkerState {
         // Re-arm before draining. A concurrent sender either published
         // before this acquire or will trigger the next poll.
         shared.workers[index].notified.swap(false, Ordering::AcqRel);
+        // Drain the snapshot first. Tokens include the slot generation, so a
+        // delayed takeover cannot close a newer connection using the same slot.
+        let displaced = std::mem::take(&mut *shared.workers[index].takeovers.lock().unwrap());
+        for token in displaced {
+            if let Some(mut client) = self.clients.remove(token) {
+                close_client(ClientId { worker: index, token }, &mut client, poll, shared);
+                shared.metrics.takeover_closed.fetch_add(1, Ordering::Relaxed);
+            } else {
+                shared.metrics.takeover_gone.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         let mut processed = 0;
         while let Ok(work) = receiver.try_recv() {
             match work {
@@ -335,20 +346,6 @@ impl WorkerState {
                         continue;
                     }
                 }
-                Work::Disconnect(token) => {
-                    if let Some(mut client) = self.clients.remove(token) {
-                        close_client(
-                            ClientId {
-                                worker: index,
-                                token,
-                            },
-                            &mut client,
-                            poll,
-                            shared,
-                        );
-                    }
-                }
-
                 #[cfg(feature = "security-preparation")]
                 Work::AuthCompleted(completion) => {
                     if completion.ticket.client.worker != index {

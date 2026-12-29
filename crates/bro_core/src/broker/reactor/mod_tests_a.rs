@@ -106,6 +106,7 @@ fn serial_qos2_retries_only_the_target_that_did_not_fit() {
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
+            takeovers: Default::default(),
         }],
         metrics: pressure::Metrics::default(),
         experimental_qos2: true,
@@ -164,7 +165,7 @@ fn full_worker_retries_once_without_early_puback_or_pubrec() {
     for qos in [1, 2] {
         let poll = Poll::new().unwrap();
         let (sender, receiver) = mpsc::sync_channel(1);
-        sender.send(Work::Disconnect(7)).unwrap();
+        sender.send(Work::Shutdown).unwrap();
         let mut router = RouterState::default();
         let target = ClientId {
             worker: 0,
@@ -202,6 +203,7 @@ fn full_worker_retries_once_without_early_puback_or_pubrec() {
                 notified: AtomicBool::new(false),
                 retry_will: AtomicBool::new(false),
                 retry_qos2: AtomicBool::new(false),
+                takeovers: Default::default(),
             }],
             metrics: pressure::Metrics::default(),
             experimental_qos2: true,
@@ -217,7 +219,7 @@ fn full_worker_retries_once_without_early_puback_or_pubrec() {
         process_buffered_input(&mut client, source, &shared, &mut Batches::new(2)).unwrap();
         assert_eq!(client.pauses.len(), 1);
         assert!(client.pauses[0].waiting(&shared));
-        assert!(matches!(receiver.recv().unwrap(), Work::Disconnect(7)));
+        assert!(matches!(receiver.recv().unwrap(), Work::Shutdown));
         assert!(!client.pauses[0].waiting(&shared));
         client.pauses.clear();
         let Work::Deliver(batch) = receiver.try_recv().unwrap() else {
@@ -247,6 +249,7 @@ fn accept_target(poll: &Poll, sender: mpsc::SyncSender<Work>) -> WorkerHandle {
         notified: AtomicBool::new(false),
         retry_will: AtomicBool::new(false),
         retry_qos2: AtomicBool::new(false),
+        takeovers: Default::default(),
     }
 }
 
@@ -271,7 +274,7 @@ fn accepted_connection_skips_full_worker() {
     let other = Poll::new().unwrap();
     let (busy, backlog) = mpsc::sync_channel(1);
     let (free, receiver) = mpsc::sync_channel(1);
-    busy.send(Work::Disconnect(5)).unwrap();
+    busy.send(Work::Shutdown).unwrap();
     let workers = [accept_target(&poll, busy), accept_target(&other, free)];
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -284,7 +287,7 @@ fn accepted_connection_skips_full_worker() {
     let received = receiver.recv_timeout(Duration::from_secs(2));
     stopping.store(true, Ordering::Release);
     sender.join().unwrap();
-    assert!(matches!(backlog.try_recv(), Ok(Work::Disconnect(5))));
+    assert!(matches!(backlog.try_recv(), Ok(Work::Shutdown)));
     let Work::Connect(socket, _, _) = received.unwrap() else {
         panic!("expected connection");
     };
@@ -295,7 +298,7 @@ fn accepted_connection_skips_full_worker() {
 fn accepted_connection_survives_full_worker_queue() {
     let poll = Poll::new().unwrap();
     let (sender, receiver) = mpsc::sync_channel(1);
-    sender.send(Work::Disconnect(5)).unwrap();
+    sender.send(Work::Shutdown).unwrap();
     let target = accept_target(&poll, sender);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -314,7 +317,7 @@ fn accepted_connection_survives_full_worker_queue() {
     poll.poll(&mut events, Some(Duration::from_secs(2)))
         .unwrap();
     assert!(events.iter().any(|e| e.token() == WAKE));
-    assert!(matches!(receiver.recv().unwrap(), Work::Disconnect(5)));
+    assert!(matches!(receiver.recv().unwrap(), Work::Shutdown));
     let Work::Connect(received, _, _) = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
     else {
         panic!("expected connection");
@@ -374,4 +377,94 @@ fn full_subscriber_queue_evicts_oldest_qos0_and_preserves_order() {
         let (_, delivery) = c.pending.oldest().pop_front().unwrap();
         assert_eq!(&delivery.payload[..], &[expected]);
     }
+}
+
+#[test]
+fn takeover_succeeds_with_full_worker_channel() {
+    let poll = Poll::new().unwrap();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    sender.send(Work::Shutdown).unwrap();
+    let shared = Shared {
+        settings: Settings::default(),
+        routes: None,
+        has_shared_subs: AtomicBool::new(false),
+        router: Mutex::new(RouterState::default()),
+        workers: vec![accept_target(&poll, sender)],
+        metrics: pressure::Metrics::default(),
+        experimental_qos2: false,
+        experimental_mqtt5: false,
+        #[cfg(feature = "security-preparation")]
+        auth: None,
+    };
+    for token in 1..=WORK_QUEUE_CAPACITY + 1 {
+        let name = format!("sensor-{token}");
+        let old = ClientId { worker: 0, token };
+        shared.router.lock().unwrap().connections.insert(name.clone(), old);
+        let new = ClientId { worker: 0, token: token + 10000 };
+        let mut client = test_client();
+        finish_connect(&mut client, new, &shared, name.clone(), true, Duration::ZERO, None).unwrap();
+        assert_eq!(client.output, [0x20, 2, 0, 0]);
+        assert_eq!(shared.router.lock().unwrap().connections[&name], new);
+    }
+    assert_eq!(*shared.workers[0].takeovers.lock().unwrap(),
+        (1..=WORK_QUEUE_CAPACITY + 1).collect::<Vec<_>>());
+    assert!(matches!(receiver.try_recv(), Ok(Work::Shutdown)));
+}
+
+#[test]
+#[ignore = "manual loopback takeover load test, requires a raised file descriptor limit"]
+fn takeover_loopback_storm() {
+    let stopping = AtomicBool::new(false);
+    let (tx, rx) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            serve(bind_listener("127.0.0.1:0".parse().unwrap()).unwrap(), 4,
+                &stopping, Settings::default(), None,
+                #[cfg(feature = "security-preparation")]
+                None,
+                #[cfg(feature = "security-preparation")]
+                None,
+                |addr| tx.send(addr).unwrap()).unwrap();
+        });
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) { self.0.store(true, Ordering::Release); }
+        }
+        let _stop = Stop(&stopping);
+        let addr = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let wave = |count: usize| {
+            let mut sockets = Vec::with_capacity(count);
+            for i in 0..count {
+                let mut stream = std::net::TcpStream::connect(addr).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let mut packet = vec![0x10, 16, 0, 4, b'M', b'Q', b'T', b'T', 4, 2, 0, 0, 0, 4];
+                packet.extend_from_slice(format!("{i:04}").as_bytes());
+                stream.write_all(&packet).unwrap();
+                sockets.push(stream);
+            }
+            for stream in &mut sockets {
+                let mut ack = [0; 4];
+                stream.read_exact(&mut ack).unwrap();
+                assert_eq!(ack, [0x20, 2, 0, 0]);
+            }
+            sockets
+        };
+        for (count, repeats) in [(500, 50), (2000, 1), (5000, 1)] {
+            let mut old = wave(count);
+            for _ in 0..repeats {
+                let mut new = wave(count);
+                for stream in &mut old {
+                    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+                }
+                for stream in &mut new {
+                    stream.write_all(&[0xc0, 0]).unwrap();
+                    let mut pong = [0; 2];
+                    stream.read_exact(&mut pong).unwrap();
+                    assert_eq!(pong, [0xd0, 0]);
+                }
+                old = new;
+            }
+            eprintln!("verified {repeats} waves of {count} replacements");
+        }
+    });
 }
