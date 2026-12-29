@@ -57,7 +57,7 @@ On Windows, the control listener uses `127.0.0.1:19883`. The daemon and CLI must
 
 ### Slow subscribers and QoS 0
 
-Each connected subscriber has a bounded output queue. When a subscriber falls behind, newer deliveries can evict its oldest queued QoS 0 messages. The broker keeps the remaining messages in arrival order and counts skipped messages in `output_drops`. Queue pressure at that subscriber alone does not pause the publisher for QoS 0. Worker queues still apply backpressure under load.
+Each connected subscriber has a bounded output queue. When a subscriber falls behind, newer deliveries can evict its oldest queued QoS 0 messages. The broker keeps the remaining messages in arrival order and counts skipped messages in `output_drops`. Queue pressure at that subscriber alone does not pause the publisher for QoS 0. For cached, grouped QoS 0 fanout (at least nine recipients), the reactor briefly slows reads from an eligible publisher when more than half of the recipients have backed up. Each pause ends once at most a quarter remain slow or after 20 ms. Other topics on the same publisher connection share this delay. Worker queues also apply backpressure under load.
 
 Eviction applies to complete messages waiting for encoding. Bytes already encoded or handed to TCP reach the reader first. QoS 1 and 2 messages are protected from eviction. If a new QoS 0 message cannot fit, the broker skips it. The queue spans all topics on the connection.
 
@@ -154,7 +154,7 @@ cargo test --locked
 
 ### Медленные подписчики и QoS 0
 
-У каждого подключённого подписчика своя ограниченная очередь. Когда подписчик отстаёт, новые доставки могут вытеснять его старейшие ожидающие сообщения QoS 0. Оставшиеся сообщения сохраняют порядок. Брокер учитывает пропуски в `output_drops`. Переполнение у одного подписчика само по себе не ставит издателя QoS 0 на паузу. При общей перегрузке продолжают действовать ограничения очередей воркеров.
+У каждого подключённого подписчика своя ограниченная очередь. Когда подписчик отстаёт, новые доставки могут вытеснять его старейшие ожидающие сообщения QoS 0. Оставшиеся сообщения сохраняют порядок. Брокер учитывает пропуски в `output_drops`. Переполнение у одного подписчика само по себе не ставит издателя QoS 0 на паузу. При групповой доставке по кэшированному маршруту QoS 0 (от девяти получателей) реактор может замедлить чтение соединения издателя, если отстаёт больше половины получателей. Пауза заканчивается, когда отстаёт не более четверти, либо через 20 мс. Она затрагивает и другие топики того же соединения. При общей перегрузке действуют также ограничения очередей воркеров.
 
 Вытесняются только целые сообщения, ожидающие кодирования. Уже закодированные или переданные TCP данные читатель получит раньше. QoS 1 и 2 защищены от вытеснения. Если новое сообщение QoS 0 не помещается, брокер пропускает его. Очередь общая для топиков одного соединения.
 

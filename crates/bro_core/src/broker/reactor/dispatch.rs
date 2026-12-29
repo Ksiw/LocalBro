@@ -184,6 +184,7 @@ fn process_buffered_input(
         let mut pause = pressure::Pause {
             worker: target,
             slow_token,
+            fanout: None,
             retry: Vec::new(),
         };
         if slow_token.is_some() {

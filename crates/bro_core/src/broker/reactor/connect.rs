@@ -218,6 +218,22 @@ fn cached_qos0(
     let has_local_skip = subs.iter().any(|sub| sub.no_local && sub.client == id);
     if unrestricted && !has_local_skip && !last.groups.is_empty() && batches.fits(&last.groups) {
         fanout::enqueue(batches, &last.groups, &payload, 0, None);
+        // The current publication has already been scheduled. Pace future reads
+        // only for ordinary publishers, so subscriber acknowledgements can flow.
+        if client.pauses.is_empty()
+            && !client.needs_subscriber_acks
+            && client.persistent_id.is_none()
+            && !client.close_when_flushed
+            && shared.metrics.fanout_overloaded(subs)
+        {
+            client.pauses.push(pressure::Pause {
+                worker: id.worker,
+                slow_token: None,
+                fanout: Some((last.subs.clone(), Instant::now() + Duration::from_millis(20))),
+                retry: Vec::new(),
+            });
+            shared.metrics.fanout_pauses.fetch_add(1, Ordering::Relaxed);
+        }
     } else {
         for sub in subs {
             if sub.no_local && sub.client == id {

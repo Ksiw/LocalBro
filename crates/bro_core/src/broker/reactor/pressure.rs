@@ -17,6 +17,7 @@ pub(super) struct Metrics {
     pub channel_drops: AtomicU64,
     pub missing_recipient: AtomicU64,
     pub pauses: AtomicU64,
+    pub fanout_pauses: AtomicU64,
     pub required_retries: AtomicU64,
     pub required_full: AtomicU64,
     pub recipient_errors: AtomicU64,
@@ -61,6 +62,7 @@ impl Metrics {
             self.required_full.load(Ordering::Relaxed),
             self.recipient_errors.load(Ordering::Relaxed)
         );
+        eprintln!("qos0_fanout_pauses={}", self.fanout_pauses.load(Ordering::Relaxed));
         let t = self.timing.lock().unwrap();
         eprintln!(
             "routing: snapshot={} locked={} samples={} acquire_ns_total={}",
@@ -107,6 +109,20 @@ impl Metrics {
         self.slow_count.store(slow.len(), Ordering::Release);
     }
 
+    // Use the full route across workers. A cluster of slow clients on one
+    // worker must not stall a publisher whose other recipients are healthy.
+    pub fn fanout_overloaded(&self, subs: &[super::Subscription]) -> bool {
+        self.slow_recipients(subs, subs.len() / 2 + 1)
+    }
+
+    fn slow_recipients(&self, subs: &[super::Subscription], threshold: usize) -> bool {
+        if self.slow_count.load(Ordering::Acquire) < threshold {
+            return false;
+        }
+        let slow = self.slow.lock().unwrap();
+        subs.iter().filter(|sub| slow.contains(&sub.client)).nth(threshold - 1).is_some()
+    }
+
     pub fn blocked(&self, worker: usize, batch: &[Delivery]) -> Option<usize> {
         if self.slow_count.load(Ordering::Acquire) == 0 {
             return None;
@@ -150,11 +166,16 @@ impl WorkerHandle {
 pub(super) struct Pause {
     pub worker: usize,
     pub slow_token: Option<usize>,
+    pub fanout: Option<(super::Arc<[super::Subscription]>, std::time::Instant)>,
     pub retry: Vec<Delivery>,
 }
 
 impl Pause {
     pub fn waiting(&mut self, shared: &Shared) -> bool {
+        if let Some((subs, deadline)) = &self.fanout {
+            return std::time::Instant::now() < *deadline
+                && shared.metrics.slow_recipients(subs, subs.len() / 4 + 1);
+        }
         let dest = &shared.workers[self.worker];
         if dest.depth.load(Ordering::Acquire) > WORK_QUEUE_CAPACITY / 4 {
             return true;
@@ -184,5 +205,36 @@ impl Pause {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod fanout_pressure_tests {
+    use super::*;
+    use super::super::Subscription;
+
+    #[test]
+    fn overload_counts_only_recipients_of_this_route_across_workers() {
+        let subs: Vec<_> = (0..100).map(|index| Subscription {
+            client: ClientId { worker: index / 10, token: index % 10 + 1 },
+            qos: 0,
+            no_local: false,
+            retain_as_published: false,
+            sub_id: 0,
+            persistent_id: None,
+            #[cfg(feature = "security-preparation")]
+            principal: None,
+        }).collect();
+        let metrics = Metrics::default();
+        for count in [1, 10, 50, 51, 100, 26, 25, 0] {
+            let mut slow = metrics.slow.lock().unwrap();
+            slow.clear();
+            slow.extend(subs[..count].iter().map(|sub| sub.client));
+            slow.extend((0..100).map(|token| ClientId { worker: 20, token }));
+            metrics.slow_count.store(slow.len(), Ordering::Release);
+            drop(slow);
+            assert_eq!(metrics.fanout_overloaded(&subs), count > 50);
+            assert_eq!(metrics.slow_recipients(&subs, subs.len() / 4 + 1), count > 25);
+        }
     }
 }
