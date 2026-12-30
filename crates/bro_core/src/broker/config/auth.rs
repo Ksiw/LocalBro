@@ -214,7 +214,7 @@ pub struct JwtIssuerConfig {
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     #[serde(default)]
-    #[deprecated(note = "Use auth_mode instead")]
+    #[deprecated(since = "0.33.0", note = "Use auth_mode instead")]
     pub role_merge_mode: RoleMergeMode,
 }
 

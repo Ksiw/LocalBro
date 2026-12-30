@@ -8,7 +8,7 @@ pub enum StreamStrategy {
     ControlOnly,
     DataPerPublish,
     DataPerTopic,
-    #[deprecated(note = "architecturally identical to DataPerTopic; use DataPerTopic instead")]
+    #[deprecated(since = "0.33.0", note = "architecturally identical to DataPerTopic; use DataPerTopic instead")]
     DataPerSubscription,
 }
 

@@ -162,7 +162,7 @@ mod tests {
                 notified: AtomicBool::new(false),
                 retry_will: AtomicBool::new(false),
                 retry_qos2: AtomicBool::new(false),
-                takeovers: Default::default(),
+                takeovers: Mutex::default(),
             }],
             metrics: pressure::Metrics::default(),
             experimental_qos2: false,

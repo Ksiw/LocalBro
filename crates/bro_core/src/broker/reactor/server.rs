@@ -149,7 +149,7 @@ fn serve(
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
-            takeovers: Default::default(),
+            takeovers: Mutex::default(),
         });
     }
     let mut router = RouterState::default();

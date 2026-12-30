@@ -403,7 +403,7 @@ fn full_worker_retries_wills_in_order_without_repeating_accepted_batches() {
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
-            takeovers: Default::default(),
+            takeovers: Mutex::default(),
         }],
         metrics: pressure::Metrics::default(),
         experimental_qos2: true,

@@ -106,7 +106,7 @@ fn serial_qos2_retries_only_the_target_that_did_not_fit() {
             notified: AtomicBool::new(false),
             retry_will: AtomicBool::new(false),
             retry_qos2: AtomicBool::new(false),
-            takeovers: Default::default(),
+            takeovers: Mutex::default(),
         }],
         metrics: pressure::Metrics::default(),
         experimental_qos2: true,
@@ -203,7 +203,7 @@ fn full_worker_retries_once_without_early_puback_or_pubrec() {
                 notified: AtomicBool::new(false),
                 retry_will: AtomicBool::new(false),
                 retry_qos2: AtomicBool::new(false),
-                takeovers: Default::default(),
+                takeovers: Mutex::default(),
             }],
             metrics: pressure::Metrics::default(),
             experimental_qos2: true,
@@ -249,7 +249,7 @@ fn accept_target(poll: &Poll, sender: mpsc::SyncSender<Work>) -> WorkerHandle {
         notified: AtomicBool::new(false),
         retry_will: AtomicBool::new(false),
         retry_qos2: AtomicBool::new(false),
-        takeovers: Default::default(),
+        takeovers: Mutex::default(),
     }
 }
 
