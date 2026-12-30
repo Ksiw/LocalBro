@@ -205,3 +205,17 @@ fn saves_a_complete_private_config_on_replace() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn websocket_ports_default_only_when_missing() {
+    let empty: StandaloneBrokerConfig = serde_json::from_str("{}").unwrap();
+    for config in [StandaloneBrokerConfig::default(), empty] {
+        assert_eq!(config.websocket_port, 8083);
+        assert_eq!(config.websocket_tls_port, 8084);
+    }
+
+    let saved: StandaloneBrokerConfig =
+        serde_json::from_str(r#"{"websocket_port":9001,"websocket_tls_port":9443}"#).unwrap();
+    assert_eq!(saved.websocket_port, 9001);
+    assert_eq!(saved.websocket_tls_port, 9443);
+}

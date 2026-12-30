@@ -20,6 +20,8 @@ jobs:
   packages:
     # Ubuntu 24.04 ships Python 3.12 and the packaging and cross tools used here.
     runs-on: ubuntu-24.04
+    outputs:
+      windows_sha256: ${{ steps.build.outputs.WINDOWS_SHA256 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,6 +34,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 nsis rpm fakeroot zstd acl
       - name: Verify version and build packages
+        id: build
         shell: bash
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -41,7 +44,11 @@ jobs:
             exit 1
           fi
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-win32
+          rustc -Vv
+          "$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER" --version
           bash scripts/build_packages.sh all
+          echo "WINDOWS_SHA256=$(sha256sum target/x86_64-pc-windows-gnu/release/localbro.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           python3 scripts/release_manifest.py dist "$GITHUB_REPOSITORY" "$TAG"
           (cd dist && sha256sum -c SHA256SUMS)
       - name: Smoke test package contents
@@ -57,6 +64,7 @@ jobs:
           tar --zstd -tf dist/*.pkg.tar.zst > "$RUNNER_TEMP/arch-files"
           grep -Fx ./usr/bin/localbro "$RUNNER_TEMP/arch-files"
           file dist/*-setup.exe | grep -F PE32
+          x86_64-w64-mingw32-objdump -p target/x86_64-pc-windows-gnu/release/localbro.exe | grep 'DLL Name:'
       - name: Install DEB and check service defaults
         shell: bash
         run: |
@@ -126,19 +134,34 @@ jobs:
           path: dist
       - name: Install and check the Windows binary
         shell: pwsh
+        env:
+          WINDOWS_SHA256: ${{ needs.packages.outputs.windows_sha256 }}
         run: |
           $installer = Get-ChildItem dist/*-setup.exe
           $location = Join-Path $env:RUNNER_TEMP 'localbro-install'
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$location" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
           $binary = Join-Path $location 'localbro.exe'
-          & $binary --version
-          if ($LASTEXITCODE -ne 0) { throw "Installed binary failed" }
+          if ((Get-FileHash -Algorithm SHA256 $binary).Hash -ne $env:WINDOWS_SHA256) {
+            throw 'Installed localbro.exe differs from the release build'
+          }
+          function Invoke-LocalBroCheck {
+            $process = [System.Diagnostics.Process]::new()
+            $process.StartInfo.FileName = $binary
+            $process.StartInfo.UseShellExecute = $false
+            foreach ($arg in $args) { $process.StartInfo.ArgumentList.Add($arg) }
+            [void]$process.Start()
+            $process.WaitForExit()
+            $code = $process.ExitCode
+            $process.Dispose()
+            if ($code -ne 0) {
+              throw ("localbro {0} exited with {1} (0x{1:X8})" -f $args[0], $code)
+            }
+          }
+          Invoke-LocalBroCheck '--version'
           $config = Join-Path $env:RUNNER_TEMP 'localbro-broker.json'
-          & $binary --init $config
-          if ($LASTEXITCODE -ne 0) { throw "Config initialization failed" }
-          & $binary --check $config
-          if ($LASTEXITCODE -ne 0) { throw "Config validation failed" }
+          Invoke-LocalBroCheck '--init' $config
+          Invoke-LocalBroCheck '--check' $config
 
           $data = Join-Path $env:LOCALAPPDATA 'LocalBro'
           if (Test-Path $data) { throw 'Expected a clean runner profile' }

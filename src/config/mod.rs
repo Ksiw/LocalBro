@@ -34,10 +34,10 @@ fn default_max_subscriptions_per_client() -> usize {
     512
 }
 pub(crate) fn default_ws_port() -> u16 {
-    9001
+    8083
 }
 pub(crate) fn default_wss_port() -> u16 {
-    9443
+    8084
 }
 pub(crate) fn default_tls_port() -> u16 {
     8883
