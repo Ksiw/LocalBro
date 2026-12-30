@@ -17,25 +17,68 @@ env:
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || '' }}
 
 jobs:
-  packages:
-    # Ubuntu 24.04 ships Python 3.12 and the packaging and cross tools used here.
-    runs-on: ubuntu-24.04
+  windows-binary:
+    runs-on: windows-latest
     outputs:
-      windows_sha256: ${{ steps.build.outputs.WINDOWS_SHA256 }}
+      sha256: ${{ steps.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ env.RELEASE_TAG != '' && format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu
+          targets: x86_64-pc-windows-msvc
+      - name: Build and check native Windows executable before packaging
+        id: build
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustc -Vv
+          cargo build --locked --release --target x86_64-pc-windows-msvc --bin localbro
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC build failed' }
+          $binary = 'target/x86_64-pc-windows-msvc/release/localbro.exe'
+          & $binary --version
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw ("Before packaging: localbro --version exited with {0} (0x{0:X8})" -f $code) }
+          "sha256=$((Get-FileHash -Algorithm SHA256 $binary).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v6
+        with:
+          name: localbro-msvc
+          path: target/x86_64-pc-windows-msvc/release/localbro.exe
+          if-no-files-found: error
+      - name: Report Windows application crashes
+        if: failure()
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 3
+          Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'localbro[.]exe' } |
+            Select-Object -First 3 TimeCreated, Message | Format-List
+
+  packages:
+    needs: windows-binary
+    # Ubuntu 24.04 ships Python 3.12 and the packaging and cross tools used here.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG != '' && format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: actions/download-artifact@v7
+        with:
+          name: localbro-msvc
+          path: target/x86_64-pc-windows-msvc/release
       - name: Install package tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 nsis rpm fakeroot zstd acl
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-mingw-w64-x86-64 nsis rpm fakeroot zstd acl
       - name: Verify version and build packages
-        id: build
         shell: bash
+        env:
+          WINDOWS_SHA256: ${{ needs.windows-binary.outputs.sha256 }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           TAG="v$VERSION"
@@ -44,11 +87,15 @@ jobs:
             exit 1
           fi
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-win32
-          rustc -Vv
-          "$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER" --version
-          bash scripts/build_packages.sh all
-          echo "WINDOWS_SHA256=$(sha256sum target/x86_64-pc-windows-gnu/release/localbro.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "$WINDOWS_SHA256  target/x86_64-pc-windows-msvc/release/localbro.exe" | sha256sum -c -
+          bash scripts/build_packages.sh debian fedora arch armbian
+          (
+            source scripts/build_packages_common.sh
+            source scripts/build_packages_windows.sh
+            trap cleanup EXIT
+            prepare_dirs
+            build_windows_installer "$VERSION" x86_64 x86_64-pc-windows-msvc
+          )
           python3 scripts/release_manifest.py dist "$GITHUB_REPOSITORY" "$TAG"
           (cd dist && sha256sum -c SHA256SUMS)
       - name: Smoke test package contents
@@ -64,7 +111,7 @@ jobs:
           tar --zstd -tf dist/*.pkg.tar.zst > "$RUNNER_TEMP/arch-files"
           grep -Fx ./usr/bin/localbro "$RUNNER_TEMP/arch-files"
           file dist/*-setup.exe | grep -F PE32
-          x86_64-w64-mingw32-objdump -p target/x86_64-pc-windows-gnu/release/localbro.exe | grep 'DLL Name:'
+          x86_64-w64-mingw32-objdump -p target/x86_64-pc-windows-msvc/release/localbro.exe | grep 'DLL Name:'
       - name: Install DEB and check service defaults
         shell: bash
         run: |
@@ -125,7 +172,7 @@ jobs:
           if-no-files-found: error
 
   windows-installer:
-    needs: packages
+    needs: [windows-binary, packages]
     runs-on: windows-latest
     steps:
       - uses: actions/download-artifact@v7
@@ -135,7 +182,7 @@ jobs:
       - name: Install and check the Windows binary
         shell: pwsh
         env:
-          WINDOWS_SHA256: ${{ needs.packages.outputs.windows_sha256 }}
+          WINDOWS_SHA256: ${{ needs.windows-binary.outputs.sha256 }}
         run: |
           $installer = Get-ChildItem dist/*-setup.exe
           $location = Join-Path $env:RUNNER_TEMP 'localbro-install'
@@ -181,6 +228,14 @@ jobs:
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$location" -Wait -PassThru
           if ($setup.ExitCode -ne 0 -or !(Test-Path $binary)) { throw 'Reinstall failed' }
           Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait
+      - name: Report Windows application crashes
+        if: failure()
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 3
+          Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'localbro[.]exe' } |
+            Select-Object -First 3 TimeCreated, Message | Format-List
 
   publish:
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
